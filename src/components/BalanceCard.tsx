@@ -1,15 +1,11 @@
-// OfflineLedger — Balance Card Component
-// Three-stat summary card: Total Balance (editable) | Advances | Remaining
+// OfflineLedger — BalanceCard: white paper slip showing what is left to pay
 import React from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-} from 'react-native';
-import { darkColors } from '../theme/colors';
+import { StyleSheet, Text, View } from 'react-native';
+import { PaidBar } from './PaidBar';
+import { Icon, Tap } from './ui';
+import { darkColors, palette } from '../theme/colors';
 import { typography, fontWeight } from '../theme/typography';
-import { spacing, radius, shadow } from '../theme/spacing';
+import { spacing, radius } from '../theme/spacing';
 import { formatCurrency } from '../utils/formatters';
 
 interface BalanceCardProps {
@@ -24,203 +20,97 @@ export function BalanceCard({
   onEditTotal,
 }: BalanceCardProps) {
   const remaining = totalBalance - totalAdvances;
-  const isOverdrafted = remaining < 0;
-  const remainingColor = isOverdrafted
-    ? darkColors.balanceNegative
-    : darkColors.balancePositive;
+  const overdrawn = totalBalance > 0 && remaining < 0;
+  const hasTotal = totalBalance > 0;
 
   return (
     <View style={styles.card}>
-      {/* Decorative top accent bar */}
-      <View style={styles.accentBar} />
-
-      <View style={styles.statsRow}>
-        {/* ── Total Balance (tappable to edit) ─────────────── */}
-        <TouchableOpacity
-          style={[styles.stat, styles.statLeft]}
-          onPress={onEditTotal}
-          activeOpacity={0.7}
+      <Text style={[styles.label, overdrawn && styles.overLabel]}>
+        {overdrawn
+          ? 'Over the total by'
+          : hasTotal
+          ? 'Remaining to pay'
+          : 'Paid so far'}
+      </Text>
+      <View style={styles.remainingRow}>
+        <Text style={styles.currency}>PKR</Text>
+        <Text
+          style={[styles.remaining, overdrawn && styles.overText]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
         >
-          <Text style={styles.statLabel}>Total Balance</Text>
-          <Text style={styles.statValue} numberOfLines={1}>
-            {formatCurrency(totalBalance)}
-          </Text>
-          <View style={styles.editHint}>
-            <Text style={styles.editHintIcon}>✎</Text>
-            <Text style={styles.editHintText}>Tap to edit</Text>
-          </View>
-        </TouchableOpacity>
-
-        {/* ── Divider ──────────────────────────────────────── */}
-        <View style={styles.divider} />
-
-        {/* ── Total Advances (computed, read-only) ─────────── */}
-        <View style={[styles.stat, styles.statCenter]}>
-          <Text style={styles.statLabel}>Advances</Text>
-          <Text style={[styles.statValue, styles.advanceValue]} numberOfLines={1}>
-            {formatCurrency(totalAdvances)}
-          </Text>
-          <Text style={styles.statSubLabel}>paid out</Text>
-        </View>
-
-        {/* ── Divider ──────────────────────────────────────── */}
-        <View style={styles.divider} />
-
-        {/* ── Remaining (computed, color-coded) ────────────── */}
-        <View style={[styles.stat, styles.statRight]}>
-          <Text style={styles.statLabel}>Remaining</Text>
-          <Text
-            style={[styles.statValue, { color: remainingColor }]}
-            numberOfLines={1}
-          >
-            {isOverdrafted ? '-' : ''}{formatCurrency(Math.abs(remaining))}
-          </Text>
-          {isOverdrafted && (
-            <View style={styles.overdraftBadge}>
-              <Text style={styles.overdraftText}>Overdrafted</Text>
-            </View>
-          )}
-          {!isOverdrafted && (
-            <Text style={[styles.statSubLabel, { color: darkColors.success }]}>
-              ● on track
-            </Text>
-          )}
-        </View>
+          {formatCurrency(hasTotal ? Math.abs(remaining) : totalAdvances)}
+        </Text>
       </View>
 
-      {/* ── Progress bar: advances vs total ────────────────── */}
-      {totalBalance > 0 && (
-        <View style={styles.progressTrack}>
-          <View
-            style={[
-              styles.progressFill,
-              {
-                width: `${Math.min(100, (totalAdvances / totalBalance) * 100)}%`,
-                backgroundColor: isOverdrafted
-                  ? darkColors.balanceNegative
-                  : darkColors.primary,
-              },
-            ]}
-          />
+      {hasTotal && (
+        <View style={styles.bar}>
+          <PaidBar total={totalBalance} paid={totalAdvances} />
         </View>
       )}
 
-      {totalBalance > 0 && (
-        <Text style={styles.progressLabel}>
-          {Math.min(100, Math.round((totalAdvances / totalBalance) * 100))}% of total balance advanced
-        </Text>
-      )}
+      <View style={styles.breakdown}>
+        <Tap
+          onPress={onEditTotal}
+          style={styles.stat}
+          accessibilityLabel="Edit total balance"
+          hitSlop={8}
+        >
+          <View style={styles.statLabelRow}>
+            <Text style={styles.label}>Total agreed</Text>
+            <Icon name="pencil-outline" size={14} color={palette.gray600} />
+          </View>
+          <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
+            {formatCurrency(totalBalance)}
+          </Text>
+        </Tap>
+        <View style={[styles.stat, styles.statEnd]}>
+          <Text style={styles.label}>Advances paid</Text>
+          <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
+            {formatCurrency(totalAdvances)}
+          </Text>
+        </View>
+      </View>
     </View>
   );
 }
 
-// ── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: darkColors.card,
-    marginHorizontal: spacing[4],
-    marginVertical: spacing[3],
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: darkColors.cardBorder,
-    overflow: 'hidden',
-    ...shadow.md,
-  },
-  accentBar: {
-    height: 3,
     backgroundColor: darkColors.primary,
-  },
-  statsRow: {
-    flexDirection: 'row',
-    paddingVertical: spacing[5],
-    paddingHorizontal: spacing[2],
-  },
-  stat: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: spacing[1],
-  },
-  statLeft:   { alignItems: 'center' },
-  statCenter: { alignItems: 'center' },
-  statRight:  { alignItems: 'center' },
-  statLabel: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    fontSize: 10,
-    textAlign: 'center',
-  },
-  statValue: {
-    ...typography.monoLarge,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-    fontSize: 18,
-    textAlign: 'center',
-  },
-  advanceValue: {
-    color: darkColors.advanceAmount,
-  },
-  statSubLabel: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-    fontSize: 10,
-  },
-  editHint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    backgroundColor: darkColors.primaryContainer,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing[1] + 2,
-    paddingVertical: 2,
-  },
-  editHintIcon: {
-    fontSize: 10,
-    color: darkColors.primary,
-  },
-  editHintText: {
-    fontSize: 9,
-    color: darkColors.primary,
-    fontWeight: fontWeight.medium,
-  },
-  overdraftBadge: {
-    backgroundColor: darkColors.errorContainer,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing[1] + 2,
-    paddingVertical: 2,
-  },
-  overdraftText: {
-    fontSize: 9,
-    color: darkColors.error,
-    fontWeight: fontWeight.bold,
-  },
-  divider: {
-    width: 1,
-    marginVertical: spacing[2],
-    backgroundColor: darkColors.divider,
-  },
-
-  // Progress bar
-  progressTrack: {
     marginHorizontal: spacing[4],
-    marginBottom: spacing[1],
-    height: 4,
-    backgroundColor: darkColors.surfaceVariant,
-    borderRadius: 2,
-    overflow: 'hidden',
+    marginTop: spacing[4],
+    padding: spacing[5],
+    borderRadius: radius.lg,
   },
-  progressFill: {
-    height: '100%',
-    borderRadius: 2,
+  label: { ...typography.labelMedium, color: palette.gray600 },
+  remainingRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: spacing[2],
+    marginTop: spacing[1],
   },
-  progressLabel: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-    textAlign: 'center',
-    marginBottom: spacing[3],
-    fontSize: 10,
+  currency: {
+    ...typography.bodyLarge,
+    fontWeight: fontWeight.medium,
+    color: palette.gray600,
+  },
+  remaining: {
+    ...typography.displayLarge,
+    flexShrink: 1,
+    color: palette.black,
+    fontVariant: ['tabular-nums'],
+  },
+  overLabel: { color: palette.redInk, fontWeight: fontWeight.semibold },
+  overText: { color: palette.redInk },
+  bar: { marginTop: spacing[4] },
+  breakdown: { flexDirection: 'row', gap: spacing[4], marginTop: spacing[5] },
+  stat: { flex: 1, gap: 2 },
+  statEnd: { alignItems: 'flex-end' },
+  statLabelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
+  statValue: {
+    ...typography.h3,
+    color: palette.black,
+    fontVariant: ['tabular-nums'],
   },
 });

@@ -1,24 +1,24 @@
 // OfflineLedger — Helper formatters & validators
-import { palette } from '../theme/colors';
 
 /** Extracts up to 2 initials from a full name */
 export function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+  // Skip words that don't start with a letter or number, such as "(Lahore)"
+  const parts = name.trim().split(/\s+/).filter(part => /^[\p{L}\p{N}]/u.test(part));
   if (parts.length === 0) return '?';
   if (parts.length === 1) return parts[0].charAt(0).toUpperCase();
   return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
 }
 
-/** Deterministic avatar background color based on name hash (Grayscale Palette) */
+/** Muted enough to sit on black, with white initials readable on every one */
 const AVATAR_COLORS = [
-  '#222222', // charcoal
-  '#333333', // dark gray
-  '#4D4D4D', // slate gray
-  '#666666', // mid gray
-  '#1A1A1A', // onyx
-  '#555555', // granite
-  '#3A3A3A', // graphite
-  '#2A2A2A', // jet
+  '#3A4F8F', // blue
+  '#2F6B57', // green
+  '#7A4B6E', // plum
+  '#80552C', // bronze
+  '#356A80', // teal
+  '#625399', // violet
+  '#8A4747', // brick
+  '#55662F', // olive
 ];
 
 export function getAvatarColor(name: string): string {
@@ -27,6 +27,17 @@ export function getAvatarColor(name: string): string {
     hash = name.charCodeAt(name.length - 1 - i) + ((hash << 5) - hash);
   }
   return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+}
+
+/** Read a typed amount, accepting thousands separators ("25,000"). NaN if it isn't a number. */
+export function parseAmount(input: string): number {
+  const cleaned = input.replace(/[,\s]/g, '');
+  return cleaned === '' ? NaN : Number(cleaned);
+}
+
+/** Short receipt number taken from when the entry was made */
+export function receiptNumber(date: Date | number): string {
+  return `REC-${new Date(date).getTime().toString().slice(-6)}`;
 }
 
 /** Format a currency amount as a readable string */
@@ -73,8 +84,8 @@ export function formatCompactCurrency(amount: number): string {
 }
 
 /** Format a Date as "Jan 15, 2025" */
-export function formatDate(date: Date): string {
-  return date.toLocaleDateString('en-PK', {
+export function formatDate(date: Date | number): string {
+  return new Date(date).toLocaleDateString('en-PK', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -108,6 +119,20 @@ export function formatDateTimeDay(date: Date | number | null | undefined): strin
   return `${dayName}, ${formattedDate} at ${formattedTime}`;
 }
 
+/**
+ * Longest text each input takes, dashes included. Passed as `maxLength`, so the keyboard
+ * stops there. Trimming afterwards instead shows the extra digit for a moment.
+ */
+export const INPUT_LIMITS = {
+  phone: '0300-1234567'.length,
+  cnic: '42201-1234567-1'.length,
+  amount: '999,999,999.99'.length,
+  name: 60,
+  email: 100,
+  address: 200,
+  description: 80,
+} as const;
+
 /** Auto-format Pakistani phone number (e.g. 03xx-xxxxxxx) */
 export function formatPhoneInput(text: string): string {
   const digits = text.replace(/\D/g, '');
@@ -135,4 +160,42 @@ export function isValidCnic(cnic: string): boolean {
   if (!cnic.trim()) return true; // CNIC is optional
   const digits = cnic.replace(/\D/g, '');
   return digits.length === 13;
+}
+
+const ONES = [
+  '', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
+  'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen',
+  'eighteen', 'nineteen',
+];
+const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+const SCALES: [number, string][] = [
+  [10000000, 'crore'],
+  [100000, 'lakh'],
+  [1000, 'thousand'],
+  [100, 'hundred'],
+];
+
+function wholeInWords(n: number): string {
+  for (const [scale, name] of SCALES) {
+    if (n >= scale) {
+      const rest = n % scale;
+      const head = `${wholeInWords(Math.floor(n / scale))} ${name}`;
+      return rest ? `${head} ${wholeInWords(rest)}` : head;
+    }
+  }
+  if (n < 20) return ONES[n];
+  return n % 10 ? `${TENS[Math.floor(n / 10)]}-${ONES[n % 10]}` : TENS[Math.floor(n / 10)];
+}
+
+/** 125000 → "One lakh twenty-five thousand rupees only" */
+export function amountInWords(amount: number): string {
+  const paisa = Math.round(Math.abs(amount) * 100);
+  const rupees = Math.floor(paisa / 100);
+  const parts: string[] = [];
+  if (rupees || !paisa) {
+    parts.push(`${rupees ? wholeInWords(rupees) : 'zero'} ${rupees === 1 ? 'rupee' : 'rupees'}`);
+  }
+  if (paisa % 100) parts.push(`${wholeInWords(paisa % 100)} paisa`);
+  const words = `${parts.join(' and ')} only`;
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }

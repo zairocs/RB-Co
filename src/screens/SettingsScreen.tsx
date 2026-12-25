@@ -2,28 +2,28 @@
 // Backup/restore, PIN management, Fingerprint setup, and App Info.
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
-  View,
-  Text,
+  ActivityIndicator,
   Image,
-  TouchableOpacity,
   ScrollView,
   StyleSheet,
-  ActivityIndicator,
   Switch,
+  Text,
+  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ReactNativeBiometrics from 'react-native-biometrics';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '../store/useAuthStore';
-import { useThemeStore } from '../store/useThemeStore';
 import { exportBackup, restoreBackup } from '../utils/exportBackup';
 import { restartApp } from '../utils/restartApp';
 import { CustomModal, ModalVariant } from '../components/CustomModal';
+import { Icon, Tap } from '../components/ui';
 import { storage, StorageKeys } from '../utils/storage';
 import { formatDate, formatTime } from '../utils/formatters';
+import { haptic } from '../utils/haptics';
 import { darkColors } from '../theme/colors';
 import { typography, fontWeight } from '../theme/typography';
-import { spacing, radius } from '../theme/spacing';
+import { spacing, radius, tabBarClearance } from '../theme/spacing';
 
 function getBiometricsInstance() {
   try {
@@ -37,63 +37,72 @@ function getBiometricsInstance() {
   return null;
 }
 
-// ── Setting Row Component ────────────────────────────────────────────────────
+// ── Rows ────────────────────────────────────────────────────────────────────
+
+const TINTS = {
+  blue: { fg: darkColors.accentText, bg: darkColors.accentTint },
+  green: { fg: darkColors.paid, bg: darkColors.paidTint },
+  plain: { fg: darkColors.textPrimary, bg: darkColors.surfaceVariant },
+};
 
 interface SettingRowProps {
   icon: string;
+  tint?: keyof typeof TINTS;
   title: string;
   subtitle?: string;
   onPress?: () => void;
-  rightContent?: React.ReactNode;
-  destructive?: boolean;
+  right?: React.ReactNode;
   loading?: boolean;
   disabled?: boolean;
+  last?: boolean;
 }
 
 function SettingRow({
   icon,
+  tint = 'plain',
   title,
   subtitle,
   onPress,
-  rightContent,
-  destructive,
-  loading,
-  disabled,
+  right,
+  loading = false,
+  disabled = false,
+  last = false,
 }: SettingRowProps) {
-  return (
-    <TouchableOpacity
-      style={[styles.row, disabled && styles.rowDisabled]}
-      onPress={onPress}
-      disabled={disabled || loading || !onPress}
-      activeOpacity={onPress ? 0.7 : 1}
-    >
-      <View style={styles.rowIconWrap}>
-        <Text style={styles.rowIcon}>{icon}</Text>
+  const body = (
+    <>
+      <View style={[styles.rowIcon, { backgroundColor: TINTS[tint].bg }]}>
+        <Icon name={icon} size={20} color={TINTS[tint].fg} />
       </View>
-      <View style={styles.rowBody}>
-        <Text style={[styles.rowTitle, destructive && styles.rowTitleDestructive]}>
-          {title}
-        </Text>
-        {subtitle ? <Text style={styles.rowSubtitle}>{subtitle}</Text> : null}
-      </View>
-      <View style={styles.rowRight}>
+      <View style={[styles.rowBody, !last && styles.rowDivider]}>
+        <View style={styles.rowText}>
+          <Text style={styles.rowTitle}>{title}</Text>
+          {!!subtitle && <Text style={styles.rowSubtitle}>{subtitle}</Text>}
+        </View>
         {loading ? (
           <ActivityIndicator size="small" color={darkColors.primary} />
         ) : (
-          rightContent ?? (onPress ? <Text style={styles.rowChevron}>›</Text> : null)
+          right ??
+          (onPress && (
+            <Icon name="chevron-forward" size={18} color={darkColors.textDisabled} />
+          ))
         )}
       </View>
-    </TouchableOpacity>
+    </>
+  );
+
+  if (!onPress) return <View style={[styles.row, disabled && styles.disabled]}>{body}</View>;
+  return (
+    <Tap style={styles.row} onPress={onPress} disabled={disabled || loading} scaleTo={0.98}>
+      {body}
+    </Tap>
   );
 }
 
-// ── Section Label ────────────────────────────────────────────────────────────
-
-function SectionLabel({ text }: { text: string }) {
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <View style={styles.sectionLabel}>
-      <Text style={styles.sectionText}>{text}</Text>
-      <View style={styles.sectionLine} />
+    <View>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      <View style={styles.group}>{children}</View>
     </View>
   );
 }
@@ -110,8 +119,6 @@ export function SettingsScreen() {
     isPinSet,
   } = useAuthStore();
 
-  const { themeMode, setThemeMode } = useThemeStore();
-
   const [exporting, setExporting] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [bioAvailable, setBioAvailable] = useState(false);
@@ -125,7 +132,6 @@ export function SettingsScreen() {
   const [customAlert, setCustomAlert]                     = useState<{
     title: string;
     message: string;
-    icon?: string;
     variant?: ModalVariant;
   } | null>(null);
 
@@ -148,7 +154,7 @@ export function SettingsScreen() {
   const lastBackup = storage.getString(StorageKeys.BACKUP_LAST_AT);
   const lastBackupLabel = lastBackup
     ? `Last backup: ${formatDate(new Date(lastBackup))} at ${formatTime(new Date(lastBackup))}`
-    : 'Never backed up';
+    : 'You haven’t backed up yet';
 
   // ── Export ──────────────────────────────────────────────────────────────
   const handleExport = useCallback(async () => {
@@ -158,10 +164,9 @@ export function SettingsScreen() {
       setExportSuccessPath(zipPath);
     } catch (err: any) {
       setCustomAlert({
-        title: 'Backup Failed',
+        title: 'Backup not saved',
         message: err?.message ?? 'Could not create backup file. Please check device permissions and storage.',
-        icon: '⚠️',
-        variant: 'danger',
+        variant: 'error',
       });
     } finally {
       setExporting(false);
@@ -184,17 +189,15 @@ export function SettingsScreen() {
         return;
       }
       setCustomAlert({
-        title: 'Restore Failed',
+        title: 'Backup not restored',
         message: 'Could not restore from the selected backup file.',
-        icon: '⚠️',
-        variant: 'danger',
+        variant: 'error',
       });
     } catch (err: any) {
       setCustomAlert({
-        title: 'Restore Failed',
+        title: 'Backup not restored',
         message: err?.message ?? 'Could not restore from the selected backup file.',
-        icon: '⚠️',
-        variant: 'danger',
+        variant: 'error',
       });
     } finally {
       setRestoring(false);
@@ -206,29 +209,24 @@ export function SettingsScreen() {
     setRestoreConfirmVisible(false);
 
     setTimeout(() => {
-      void runRestore();
+      runRestore();
     }, 450);
   }, [runRestore]);
-
-  // ── Reset PIN ────────────────────────────────────────────────────────────
-  const handleResetPin = useCallback(() => {
-    setResetPinConfirmVisible(true);
-  }, []);
 
   // ── Toggle Biometrics ────────────────────────────────────────────────────
   const handleToggleBiometrics = useCallback(
     async (val: boolean) => {
       if (!isPinSet) {
         setCustomAlert({
-          title: 'PIN Required',
-          message: 'Please set up a 4-digit PIN lock first before enabling biometric authentication.',
-          icon: '🔑',
+          title: 'Set a PIN first',
+          message: 'Fingerprint unlock needs a 4-digit PIN as a fallback.',
           variant: 'warning',
         });
         return;
       }
 
       if (!val) {
+        haptic('selection');
         setBiometricEnabled(false);
         return;
       }
@@ -238,10 +236,9 @@ export function SettingsScreen() {
         const instance = getBiometricsInstance();
         if (!instance) {
           setCustomAlert({
-            title: 'Biometrics Error',
-            message: 'Biometrics sensor non-responsive or unavailable on device.',
-            icon: '☝️',
-            variant: 'danger',
+            title: 'Fingerprint not available',
+            message: 'The sensor did not respond. Check that a fingerprint is set up on this phone.',
+            variant: 'error',
           });
           return;
         }
@@ -253,13 +250,12 @@ export function SettingsScreen() {
         if (success) {
           setBiometricEnabled(true);
           setCustomAlert({
-            title: 'Biometrics Active',
-            message: `${sensorType} unlock is now active.`,
-            icon: '☝️',
+            title: `${sensorType} unlock is on`,
+            message: 'You can still use your PIN at any time.',
             variant: 'success',
           });
         }
-      } catch (e) {
+      } catch {
         // User cancelled prompt
       }
     },
@@ -269,142 +265,123 @@ export function SettingsScreen() {
   return (
     <ScrollView
       style={styles.screen}
-      contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 12) + 95 }]}
+      contentContainerStyle={{
+        paddingTop: insets.top + spacing[5],
+        paddingBottom: tabBarClearance(insets.bottom) + spacing[4],
+      }}
       showsVerticalScrollIndicator={false}
     >
-      {/* Screen Title Area */}
-      <View style={styles.titleArea}>
-        <Text style={styles.screenTitle}>Settings</Text>
-        <Text style={styles.screenSubtitle}>Manage preferences, security & backup</Text>
-      </View>
+      <Text style={styles.title}>Settings</Text>
 
-      {/* ── Backup & Restore ──────────────────────────────────────────── */}
-      <SectionLabel text={t('backup.title')} />
-
-      <View style={styles.card}>
+      <Section title={t('backup.title')}>
         <SettingRow
-          icon="📦"
+          icon="cloud-upload-outline"
+          tint="blue"
           title={t('backup.export')}
           subtitle={lastBackupLabel}
           onPress={handleExport}
           loading={exporting}
         />
-        <View style={styles.divider} />
         <SettingRow
-          icon="🔄"
+          icon="cloud-download-outline"
+          tint="blue"
           title={t('backup.import')}
           subtitle={t('backup.importHint')}
           onPress={() => setRestoreConfirmVisible(true)}
           loading={restoring}
+          last
         />
-      </View>
+      </Section>
 
-      {/* ── Security & Biometrics ──────────────────────────────────────────── */}
-      <SectionLabel text="Security & Biometrics" />
-
-      <View style={styles.card}>
+      <Section title="Security">
         <SettingRow
-          icon="☝️"
-          title={`${sensorType} Unlock`}
+          icon="finger-print"
+          tint="green"
+          title={`${sensorType} unlock`}
           subtitle={
             bioAvailable
-              ? isBiometricEnabled
-                ? `Enabled for quick access`
-                : `Tap switch to setup ${sensorType} lock`
-              : `Sensor not detected on device`
+              ? 'Open the app without typing your PIN'
+              : `No ${sensorType.toLowerCase()} is set up on this phone`
           }
           disabled={!bioAvailable}
-          rightContent={
+          right={
             <Switch
+              accessibilityLabel={`${sensorType} unlock`}
               value={isBiometricEnabled}
               onValueChange={handleToggleBiometrics}
               disabled={!bioAvailable}
-              trackColor={{ false: darkColors.border, true: darkColors.primaryContainer }}
-              thumbColor={isBiometricEnabled ? darkColors.primary : darkColors.textDisabled}
+              trackColor={{ false: darkColors.border, true: darkColors.accent }}
+              thumbColor={isBiometricEnabled ? darkColors.primary : darkColors.textSecondary}
             />
           }
         />
-        <View style={styles.divider} />
         <SettingRow
-          icon="🔑"
-          title="Reset PIN Code"
-          subtitle="Remove current PIN and biometrics"
-          onPress={handleResetPin}
-          destructive
+          icon="key-outline"
+          tint="green"
+          title="Reset PIN"
+          subtitle="Remove your PIN and choose a new one"
+          onPress={() => setResetPinConfirmVisible(true)}
+          last
         />
-      </View>
+      </Section>
 
-      {/* ── About ─────────────────────────────────────────────────────── */}
-      <SectionLabel text="About App" />
-
-      <View style={styles.card}>
-        <View style={styles.aboutHeaderRow}>
-          <View style={styles.aboutLogoContainer}>
-            <Image source={require('../assets/logo.png')} style={styles.aboutLogo} resizeMode="cover" />
-          </View>
-          <View style={styles.aboutHeaderText}>
-            <Text style={styles.aboutTitle}>OfflineLedger</Text>
-            <Text style={styles.aboutSubtitle}>Version 1.0.0 — Privacy Focused Ledger</Text>
-          </View>
-        </View>
-        <View style={styles.divider} />
+      <Section title="About">
         <SettingRow
-          icon="🔒"
-          title="100% Offline Storage"
-          subtitle="Zero cloud servers. All data stays local."
-          rightContent={<View />}
+          icon="phone-portrait-outline"
+          title="Stored on this phone"
+          subtitle="Nothing is sent online. Export a backup to keep a second copy."
+          last
         />
-      </View>
+      </Section>
 
-      <View style={styles.footerContainer}>
-        <View style={styles.footerLogoContainer}>
-          <Image source={require('../assets/logo.png')} style={styles.footerLogo} resizeMode="cover" />
-        </View>
-        <Text style={styles.footerBrand}>OfflineLedger v1.0.0</Text>
-        <Text style={styles.footerDev}>Engineered by CORE TECH AI Team</Text>
-        <Text style={styles.footerCopy}>© {new Date().getFullYear()} CORE TECH. All Rights Reserved.</Text>
+      <View style={styles.footer}>
+        <Image source={require('../assets/logo.png')} style={styles.footerLogo} />
+        <Text style={styles.footerBrand}>OfflineLedger 1.0.5</Text>
+        <Text style={styles.footerText}>Engineered by CORE TECH AI Team</Text>
+        <Text style={styles.footerText}>
+          © {new Date().getFullYear()} CORE TECH. All rights reserved.
+        </Text>
       </View>
 
       {/* ── Export Success Custom Popup ───────────────────────────────────── */}
       <CustomModal
         visible={!!exportSuccessPath}
-        title="Backup Saved Successfully"
-        icon="📄"
+        title="Backup saved"
         variant="success"
         singleButton
         message={
           exportSuccessPath
-            ? `Your backup file has been created and saved to your Downloads folder!\n\n📄 File: ${exportSuccessPath.split('/').pop()}\n📍 Location: ${exportSuccessPath}`
+            ? `${
+                exportSuccessPath.startsWith('content:')
+                  ? 'It’s in the folder you chose.'
+                  : `${exportSuccessPath.split('/').pop()}\n\nIt’s in your Downloads folder.`
+              } Copy it somewhere safe, like a computer or another phone. Anyone who has the file can read your records.`
             : ''
         }
-        confirmText="Great!"
+        confirmText="Done"
         onConfirm={() => setExportSuccessPath(null)}
       />
 
       {/* ── Restore Confirmation Custom Popup ─────────────────────────────── */}
-      {restoreConfirmVisible ? (
-        <CustomModal
-          visible
-          title="Restore Backup"
-          icon="📥"
-          variant="warning"
-          message="This will replace ALL current client records, notes, and balances with the backup file. This cannot be undone."
-          confirmText="Restore Data"
-          cancelText="Cancel"
-          onConfirm={handleConfirmRestore}
-          onCancel={() => setRestoreConfirmVisible(false)}
-        />
-      ) : null}
+      <CustomModal
+        visible={restoreConfirmVisible}
+        title="Replace everything with a backup?"
+        variant="warning"
+        message="All current clients, notes and balances will be replaced by the backup file. This can't be undone."
+        confirmText="Choose file"
+        cancelText="Cancel"
+        onConfirm={handleConfirmRestore}
+        onCancel={() => setRestoreConfirmVisible(false)}
+      />
 
       {restoreSuccessVisible ? (
         <CustomModal
           visible
-          title="Restore Complete"
-          icon="🎉"
+          title="Backup restored"
           variant="success"
           singleButton
-          message="Your records, profile photos, and documents are ready. Tap OK to restart the app and load them. If the app does not restart, close it from Recents and open it again."
-          confirmText="OK & Restart App"
+          message="Your records, profile photos, and documents are ready. Restart the app to load them. If the app does not restart, close it from Recents and open it again."
+          confirmText="Restart app"
           onConfirm={() => {
             try {
               restartApp();
@@ -415,7 +392,6 @@ export function SettingsScreen() {
                 message:
                   e?.message ??
                   'Please close OfflineLedger from Recents, then open it again to load the restored data.',
-                icon: '🔄',
                 variant: 'info',
               });
             }
@@ -426,21 +402,15 @@ export function SettingsScreen() {
       {/* ── Reset PIN Confirmation Popup ─────────────────────────────────── */}
       <CustomModal
         visible={resetPinConfirmVisible}
-        title="Reset PIN Code"
-        icon="🔑"
+        title="Reset your PIN?"
+        icon="key-outline"
         variant="danger"
-        message="This will remove your PIN lock and disable biometrics. You will be prompted to set a new PIN on next launch."
+        message="Your PIN and fingerprint unlock will be removed, and you'll choose a new PIN right away. Your records stay as they are."
         confirmText="Reset PIN"
         cancelText="Cancel"
         onConfirm={() => {
           setResetPinConfirmVisible(false);
-          clearPin();
-          setCustomAlert({
-            title: 'PIN Removed',
-            message: 'Your PIN has been cleared. Set a new one on next launch.',
-            icon: '🔑',
-            variant: 'info',
-          });
+          clearPin(); // Opens the lock screen straight away, ready for a new PIN
         }}
         onCancel={() => setResetPinConfirmVisible(false)}
       />
@@ -448,9 +418,8 @@ export function SettingsScreen() {
       {/* ── Custom Alert Popup ───────────────────────────────────────────── */}
       <CustomModal
         visible={!!customAlert}
-        title={customAlert?.title ?? 'Notification'}
+        title={customAlert?.title ?? ''}
         message={customAlert?.message ?? ''}
-        icon={customAlert?.icon ?? 'ℹ️'}
         variant={customAlert?.variant ?? 'info'}
         singleButton
         confirmText="OK"
@@ -460,172 +429,66 @@ export function SettingsScreen() {
   );
 }
 
-// ── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: darkColors.background },
-  content: { padding: spacing[4], paddingBottom: spacing[12] },
-
-  titleArea: {
-    paddingHorizontal: spacing[1],
-    paddingTop: spacing[1],
-    paddingBottom: spacing[3],
-    gap: 2,
-  },
-  screenTitle: {
-    ...typography.h1,
+  title: {
+    ...typography.displaySmall,
     color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-    letterSpacing: 0.5,
+    paddingHorizontal: spacing[5],
   },
-  screenSubtitle: {
-    ...typography.bodySmall,
+  sectionTitle: {
+    ...typography.labelLarge,
     color: darkColors.textSecondary,
-  },
-
-  sectionLabel: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: spacing[5],
+    marginTop: spacing[6],
     marginBottom: spacing[2],
-    gap: spacing[3],
+    marginHorizontal: spacing[5],
   },
-  sectionText: {
-    ...typography.labelSmall,
-    color: darkColors.primary,
-    fontWeight: fontWeight.bold,
-    textTransform: 'uppercase',
-    letterSpacing: 1.2,
-  },
-  sectionLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: darkColors.divider,
-  },
-
-  card: {
-    backgroundColor: darkColors.card,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: darkColors.cardBorder,
+  group: {
+    marginHorizontal: spacing[4],
+    borderRadius: radius.lg,
+    backgroundColor: darkColors.surface,
     overflow: 'hidden',
   },
-  divider: {
-    height: 1,
-    backgroundColor: darkColors.divider,
-    marginHorizontal: spacing[4],
-  },
-
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: spacing[4],
-    paddingHorizontal: spacing[4],
-    gap: spacing[3],
+    gap: spacing[4],
+    paddingLeft: spacing[4],
   },
-  rowDisabled: { opacity: 0.5 },
-  rowIconWrap: {
+  rowIcon: {
     width: 40,
     height: 40,
-    borderRadius: 20,
-    backgroundColor: darkColors.surfaceVariant,
+    borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rowIcon: { fontSize: 20 },
-  rowBody: { flex: 1, gap: 2 },
-  rowTitle: {
-    ...typography.labelLarge,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.medium,
-  },
-  rowTitleDestructive: { color: darkColors.error },
-  rowSubtitle: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-    flexShrink: 1,
-  },
-  rowRight: { alignItems: 'center', justifyContent: 'center' },
-  rowChevron: {
-    fontSize: 22,
-    color: darkColors.textDisabled,
-  },
-
-  aboutHeaderRow: {
+  disabled: { opacity: 0.5 },
+  rowBody: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: spacing[4],
     gap: spacing[3],
+    minHeight: 72,
+    paddingVertical: spacing[3],
+    paddingRight: spacing[4],
   },
-  aboutLogoContainer: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#101010',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
+  rowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: darkColors.border,
   },
-  aboutLogo: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-  },
-  aboutHeaderText: {
-    flex: 1,
-    gap: 2,
-  },
-  aboutTitle: {
-    ...typography.labelLarge,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-  },
-  aboutSubtitle: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-  },
-
-  footerContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: spacing[8],
-    marginBottom: spacing[4],
-    gap: spacing[1],
-  },
-  footerLogoContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#101010',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing[1],
-  },
-  footerLogo: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-  },
-  footerBrand: {
-    ...typography.labelMedium,
-    color: darkColors.primary,
-    fontWeight: fontWeight.bold,
-    letterSpacing: 0.5,
-  },
-  footerDev: {
-    ...typography.bodySmall,
-    color: darkColors.textSecondary,
+  rowText: { flex: 1, gap: 2 },
+  rowTitle: {
+    ...typography.bodyLarge,
     fontWeight: fontWeight.medium,
+    color: darkColors.textPrimary,
   },
-  footerCopy: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-    fontSize: 11,
-    letterSpacing: 0.2,
+  rowSubtitle: { ...typography.bodySmall, color: darkColors.textSecondary, lineHeight: 18 },
+  footer: { alignItems: 'center', gap: spacing[1], marginTop: spacing[10] },
+  footerLogo: { width: 48, height: 48, borderRadius: 24, marginBottom: spacing[2] },
+  footerBrand: {
+    ...typography.labelLarge,
+    fontWeight: fontWeight.semibold,
+    color: darkColors.textPrimary,
   },
+  footerText: { ...typography.bodySmall, color: darkColors.textSecondary },
 });

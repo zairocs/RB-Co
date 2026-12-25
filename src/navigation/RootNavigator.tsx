@@ -1,48 +1,21 @@
-// OfflineLedger — Root Navigator with Sliding Pill Tab Animation
-import React, { useEffect, useRef } from 'react';
-import { createBottomTabNavigator, BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { Text, View, StyleSheet, TouchableOpacity, Animated } from 'react-native';
+// OfflineLedger — Root Navigator with a floating tab bar
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  createBottomTabNavigator,
+  BottomTabBarProps,
+  BottomTabNavigationOptions,
+} from '@react-navigation/bottom-tabs';
+import { Animated, Keyboard, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { UserStackNavigator } from './UserStackNavigator';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { LockScreen } from '../screens/LockScreen';
+import { Appear, Icon, Tap } from '../components/ui';
 import { useAuthStore } from '../store/useAuthStore';
-import { darkColors } from '../theme/colors';
-import { spacing } from '../theme/spacing';
-import { fontWeight } from '../theme/typography';
-
-// ── Pure Vector Icons ────────────────────────────────────────────────────────
-
-function ClientsVectorIcon({ focused, color }: { focused: boolean; color: string }) {
-  return (
-    <View style={styles.iconBox}>
-      <View style={styles.clientsGroup}>
-        {/* Primary Person */}
-        <View style={styles.personCol}>
-          <View style={[styles.headCircle, { backgroundColor: color }]} />
-          <View style={[styles.bodyArc, { backgroundColor: color }]} />
-        </View>
-        {/* Secondary Person */}
-        <View style={[styles.personCol, styles.personSecondary]}>
-          <View style={[styles.headCircleSmall, { backgroundColor: color, opacity: focused ? 1 : 0.75 }]} />
-          <View style={[styles.bodyArcSmall, { backgroundColor: color, opacity: focused ? 1 : 0.75 }]} />
-        </View>
-      </View>
-    </View>
-  );
-}
-
-function SettingsVectorIcon({ focused, color }: { focused: boolean; color: string }) {
-  return (
-    <View style={styles.iconBox}>
-      <View style={[styles.gearRing, { borderColor: color }]}>
-        <View style={[styles.gearCenterDot, { backgroundColor: color }]} />
-        <View style={[styles.gearNotchV, { backgroundColor: color }]} />
-        <View style={[styles.gearNotchH, { backgroundColor: color }]} />
-      </View>
-    </View>
-  );
-}
+import { darkColors, palette } from '../theme/colors';
+import { glide, motion, useReduceMotion } from '../theme/motion';
+import { layout, shadow, spacing } from '../theme/spacing';
+import { fontWeight, typography } from '../theme/typography';
 
 export type RootTabParamList = {
   Workers: undefined;
@@ -51,44 +24,91 @@ export type RootTabParamList = {
 
 const Tab = createBottomTabNavigator<RootTabParamList>();
 
-// Custom Compact Floating Tab Bar Component with Sliding Active Pill
-function CustomFloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
-  const insets = useSafeAreaInsets();
-  const floatingBottom = Math.max(insets.bottom, 12) + 6;
+const TAB_ITEMS: Record<string, { label: string; icon: string }> = {
+  Workers: { label: 'Clients', icon: 'people' },
+  Settings: { label: 'Settings', icon: 'settings' },
+};
 
-  // Animated value for sliding position between tabs (0 -> 1)
-  const slideAnim = useRef(new Animated.Value(state.index)).current;
+const TAB_WIDTH = 116;
+const INSET = 4;
+
+function FloatingTabBar({ state, navigation }: BottomTabBarProps) {
+  const insets = useSafeAreaInsets();
+  const slide = useRef(new Animated.Value(state.index)).current;
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   useEffect(() => {
-    Animated.spring(slideAnim, {
-      toValue: state.index,
-      useNativeDriver: true,
-      friction: 8,
-      tension: 90,
-    }).start();
-  }, [state.index, slideAnim]);
+    glide(slide, state.index).start();
+  }, [state.index, slide]);
 
-  // Interpolate sliding pill position horizontally across tabs
-  const translateX = slideAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [4, 120],
-  });
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () =>
+      setKeyboardOpen(true),
+    );
+    const hide = Keyboard.addListener('keyboardDidHide', () =>
+      setKeyboardOpen(false),
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
+  // Inside a client the bar would cover the buttons at the bottom of the screen
+  const insideClient = (state.routes[state.index].state?.index ?? 0) > 0;
+  const hidden = insideClient || keyboardOpen;
+  const presence = useRef(new Animated.Value(hidden ? 0 : 1)).current;
+  useEffect(() => {
+    glide(
+      presence,
+      hidden ? 0 : 1,
+      hidden ? motion.exit : motion.enter,
+    ).start();
+  }, [hidden, presence]);
 
   return (
-    <View style={[styles.floatingWrapper, { bottom: floatingBottom }]}>
-      <View style={styles.floatingPill}>
-        {/* Single Sliding Active Pill Indicator */}
+    <Animated.View
+      style={[
+        styles.wrapper,
+        {
+          bottom: Math.max(insets.bottom, 12) + layout.tabBarGap,
+          opacity: presence,
+          transform: [
+            {
+              translateY: presence.interpolate({
+                inputRange: [0, 1],
+                outputRange: [40, 0],
+              }),
+            },
+          ],
+        },
+      ]}
+      pointerEvents={hidden ? 'none' : 'box-none'}
+      accessibilityElementsHidden={hidden}
+      importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
+    >
+      <View style={styles.bar}>
         <Animated.View
           style={[
-            styles.slidingIndicator,
+            styles.indicator,
             {
-              transform: [{ translateX }],
+              transform: [
+                {
+                  translateX: slide.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, TAB_WIDTH],
+                  }),
+                },
+              ],
             },
           ]}
         />
-
         {state.routes.map((route, index) => {
-          const isFocused = state.index === index;
+          const focused = state.index === index;
+          const item = TAB_ITEMS[route.name];
+          const color = focused
+            ? palette.white
+            : darkColors.textSecondary;
 
           const onPress = () => {
             const event = navigation.emit({
@@ -96,46 +116,66 @@ function CustomFloatingTabBar({ state, descriptors, navigation }: BottomTabBarPr
               target: route.key,
               canPreventDefault: true,
             });
-
-            if (!isFocused && !event.defaultPrevented) {
+            if (!focused && !event.defaultPrevented)
               navigation.navigate(route.name);
-            }
           };
 
-          const activeColor = isFocused ? '#FFFFFF' : 'rgba(255, 255, 255, 0.65)';
-
           return (
-            <TouchableOpacity
+            <Tap
               key={route.key}
               onPress={onPress}
-              activeOpacity={0.75}
-              style={styles.floatingTabItem}
+              feedback="selection"
+              accessibilityRole="tab"
+              accessibilityState={{ selected: focused }}
+              style={styles.item}
             >
-              <View style={styles.tabItemContent}>
-                {route.name === 'Workers' ? (
-                  <ClientsVectorIcon focused={isFocused} color={activeColor} />
-                ) : (
-                  <SettingsVectorIcon focused={isFocused} color={activeColor} />
-                )}
-                <Text
-                  style={[
-                    styles.tabLabel,
-                    { color: activeColor },
-                  ]}
-                >
-                  {route.name === 'Workers' ? 'Clients' : 'Settings'}
-                </Text>
-              </View>
-            </TouchableOpacity>
+              <Icon
+                name={focused ? item.icon : `${item.icon}-outline`}
+                color={color}
+              />
+              <Text style={[styles.label, { color }]}>{item.label}</Text>
+            </Tap>
           );
         })}
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
+// The old screen drifts out and the new one in, in the direction the pill is moving
+const TAB_TRANSITION: BottomTabNavigationOptions = {
+  animation: 'shift',
+  transitionSpec: {
+    animation: 'timing',
+    config: { duration: motion.enter, easing: motion.easing },
+  },
+  sceneStyleInterpolator: ({ current }) => ({
+    sceneStyle: {
+      opacity: current.progress.interpolate({
+        inputRange: [-1, 0, 1],
+        outputRange: [0, 1, 0],
+      }),
+      transform: [
+        {
+          translateX: current.progress.interpolate({
+            inputRange: [-1, 0, 1],
+            outputRange: [-motion.shift, 0, motion.shift],
+          }),
+        },
+      ],
+    },
+  }),
+};
+
+const NO_TRANSITION: BottomTabNavigationOptions = { animation: 'none' };
+
+const renderTabBar = (props: BottomTabBarProps) => (
+  <FloatingTabBar {...props} />
+);
+
 export function RootNavigator() {
   const { isLocked, isPinSet } = useAuthStore();
+  const reduceMotion = useReduceMotion();
 
   // Auth guard: render lock screen if locked or PIN not yet set
   if (isLocked || !isPinSet) {
@@ -143,166 +183,49 @@ export function RootNavigator() {
   }
 
   return (
-    <Tab.Navigator
-      tabBar={(props) => <CustomFloatingTabBar {...props} />}
-      screenOptions={{
-        headerShown: false,
-      }}
-    >
-      <Tab.Screen
-        name="Workers"
-        component={UserStackNavigator}
-      />
-      <Tab.Screen
-        name="Settings"
-        component={SettingsScreen}
-        options={{
-          headerShown: true,
-          headerStyle: {
-            backgroundColor: darkColors.surface,
-            borderBottomWidth: 1,
-            borderBottomColor: darkColors.border,
-            elevation: 0,
-            shadowOpacity: 0,
-          },
-          headerTitleStyle: {
-            color: darkColors.textPrimary,
-            fontWeight: '700',
-            fontSize: 18,
-          },
-          headerTitle: 'RB Co.',
+    <Appear scale={0.96} style={styles.app}>
+      <Tab.Navigator
+        tabBar={renderTabBar}
+        screenOptions={{
+          headerShown: false,
+          ...(reduceMotion ? NO_TRANSITION : TAB_TRANSITION),
         }}
-      />
-    </Tab.Navigator>
+      >
+        <Tab.Screen name="Workers" component={UserStackNavigator} />
+        <Tab.Screen name="Settings" component={SettingsScreen} />
+      </Tab.Navigator>
+    </Appear>
   );
 }
 
 const styles = StyleSheet.create({
-  floatingWrapper: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    pointerEvents: 'box-none',
-  },
-  floatingPill: {
+  app: { flex: 1 },
+  wrapper: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  bar: {
     flexDirection: 'row',
-    alignItems: 'center',
-    width: 240,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: 'rgba(20, 20, 24, 0.90)',
-    borderWidth: 1.2,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
-    paddingHorizontal: 4,
-    elevation: 28,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.6,
-    shadowRadius: 24,
-    position: 'relative',
-  },
-  slidingIndicator: {
-    position: 'absolute',
-    top: 5,
-    bottom: 5,
-    width: 112,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    height: layout.tabBarHeight,
+    padding: INSET,
+    borderRadius: layout.tabBarHeight / 2,
+    backgroundColor: palette.gray850,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderColor: darkColors.border,
+    ...shadow.lg,
   },
-  floatingTabItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    height: '100%',
-    zIndex: 1,
+  indicator: {
+    position: 'absolute',
+    top: INSET,
+    bottom: INSET,
+    left: INSET,
+    width: TAB_WIDTH,
+    borderRadius: layout.tabBarHeight / 2,
+    backgroundColor: darkColors.accent,
   },
-  tabItemContent: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  tabLabel: {
-    fontSize: 11,
-    fontWeight: fontWeight.bold,
-  },
-
-  // Icon geometry
-  iconBox: {
-    width: 22,
-    height: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  // Clients Vector Icon
-  clientsGroup: {
+  item: {
+    width: TAB_WIDTH,
     flexDirection: 'row',
-    alignItems: 'flex-end',
-  },
-  personCol: {
-    alignItems: 'center',
-  },
-  headCircle: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    marginBottom: 2,
-  },
-  bodyArc: {
-    width: 14,
-    height: 7,
-    borderTopLeftRadius: 7,
-    borderTopRightRadius: 7,
-  },
-  personSecondary: {
-    marginLeft: -3,
-  },
-  headCircleSmall: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    marginBottom: 2,
-  },
-  bodyArcSmall: {
-    width: 10,
-    height: 5,
-    borderTopLeftRadius: 5,
-    borderTopRightRadius: 5,
-  },
-
-  // Settings Vector Icon
-  gearRing: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
+    gap: spacing[2],
   },
-  gearCenterDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-  },
-  gearNotchV: {
-    position: 'absolute',
-    width: 2.5,
-    height: 20,
-    borderRadius: 1.25,
-    top: -3,
-    zIndex: -1,
-  },
-  gearNotchH: {
-    position: 'absolute',
-    width: 20,
-    height: 2.5,
-    borderRadius: 1.25,
-    left: -3,
-    zIndex: -1,
-  },
+  label: { ...typography.labelMedium, fontWeight: fontWeight.semibold },
 });

@@ -69,4 +69,10 @@ export const layout = {
   fabSize:        56,
   headerHeight:   56,
   tabBarHeight:   60,
+  tabBarGap:      6,   // space between the floating tab bar and the screen edge
 };
+
+/** Bottom space a root screen needs so its content clears the floating tab bar */
+export function tabBarClearance(bottomInset: number): number {
+  return Math.max(bottomInset, 12) + layout.tabBarGap + layout.tabBarHeight + spacing[4];
+}

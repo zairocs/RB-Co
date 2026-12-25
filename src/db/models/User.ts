@@ -1,6 +1,7 @@
 // OfflineLedger — User Model
-import { Model } from '@nozbe/watermelondb';
+import { Model, Q } from '@nozbe/watermelondb';
 import { field, date, readonly, text, writer } from '@nozbe/watermelondb/decorators';
+import type { Document } from './Document';
 
 export class User extends Model {
   static table = 'users';
@@ -42,8 +43,21 @@ export class User extends Model {
     });
   }
 
-  @writer async deleteWithRelated() {
-    // Mark for cascade delete — children handled by their own cleanup
-    await this.destroyPermanently();
+  /**
+   * Deletes this client together with their documents, notes and advances, in one batch.
+   * Returns the image files that belonged to them, for the caller to remove.
+   */
+  @writer async deleteWithRelated(): Promise<string[]> {
+    const mine = Q.where('user_id', this.id);
+    const documents = await this.collections.get<Document>('documents').query(mine).fetch();
+    const notes = await this.collections.get('notes').query(mine).fetch();
+    const advances = await this.collections.get('advance_entries').query(mine).fetch();
+    const files = [this.avatarPath, ...documents.map(d => d.imagePath)].filter(Boolean);
+
+    await this.batch(
+      ...[...documents, ...notes, ...advances].map(r => r.prepareDestroyPermanently()),
+      this.prepareDestroyPermanently(),
+    );
+    return files;
   }
 }

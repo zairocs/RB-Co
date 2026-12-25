@@ -1,18 +1,22 @@
-import React, { useState } from 'react';
+// OfflineLedger — Avatar: client photo or initials, with full-screen preview
+import React, { useEffect, useState } from 'react';
 import {
-  View,
-  Image,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
   ActivityIndicator,
+  Image,
   Modal,
+  StyleProp,
+  StyleSheet,
+  Text,
+  View,
+  ViewStyle,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { IconButton, Tap } from './ui';
 import { toImageUri } from '../utils/fileStorage';
 import { getInitials, getAvatarColor } from '../utils/formatters';
 import { darkColors } from '../theme/colors';
 import { fontWeight, typography } from '../theme/typography';
-import { spacing, radius } from '../theme/spacing';
+import { spacing } from '../theme/spacing';
 
 interface AvatarProps {
   name: string;
@@ -20,7 +24,7 @@ interface AvatarProps {
   size?: number;
   onPress?: () => void;
   enablePreview?: boolean;
-  style?: object;
+  style?: StyleProp<ViewStyle>;
 }
 
 export function Avatar({
@@ -31,39 +35,26 @@ export function Avatar({
   enablePreview = true,
   style,
 }: AvatarProps) {
+  const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(false);
   const [imageError, setImageError] = useState(false);
-  const [modalVisible, setModalVisible] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
-  React.useEffect(() => {
+  useEffect(() => {
     setImageError(false);
   }, [avatarPath]);
 
   const uri = toImageUri(avatarPath);
-  const initials = getInitials(name || '?');
-  const bgColor = getAvatarColor(name || '?');
-  const fontSize = size * 0.38;
-
-  const showImage = uri && !imageError;
-
-  const handleTap = () => {
-    if (onPress) {
-      onPress();
-    } else if (enablePreview && showImage) {
-      setModalVisible(true);
-    }
-  };
+  const showImage = !!uri && !imageError;
+  const canPreview = enablePreview && showImage;
+  const shape = { width: size, height: size, borderRadius: size / 2 };
 
   const content = (
     <View
       style={[
         styles.container,
-        {
-          width: size,
-          height: size,
-          borderRadius: size / 2,
-          backgroundColor: showImage ? darkColors.surface : bgColor,
-        },
+        shape,
+        { backgroundColor: showImage ? darkColors.surface : getAvatarColor(name || '?') },
         style,
       ]}
     >
@@ -71,7 +62,7 @@ export function Avatar({
         <>
           <Image
             source={{ uri }}
-            style={{ width: size, height: size, borderRadius: size / 2 }}
+            style={shape}
             onLoadStart={() => setLoading(true)}
             onLoadEnd={() => setLoading(false)}
             onError={() => {
@@ -81,54 +72,51 @@ export function Avatar({
             resizeMode="cover"
           />
           {loading && (
-            <ActivityIndicator
-              style={StyleSheet.absoluteFill}
-              color={darkColors.primary}
-            />
+            <ActivityIndicator style={StyleSheet.absoluteFill} color={darkColors.primary} />
           )}
         </>
       ) : (
-        <Text style={[styles.initials, { fontSize, color: '#FFFFFF' }]}>
-          {initials}
+        <Text style={[styles.initials, { fontSize: size * 0.36 }]}>
+          {getInitials(name || '?')}
         </Text>
       )}
     </View>
   );
 
+  // Plain view when there is nothing to do, so taps reach the row underneath.
+  if (!onPress && !canPreview) return content;
+
   return (
     <>
-      <TouchableOpacity
-        onPress={handleTap}
-        activeOpacity={0.85}
-        disabled={!onPress && (!enablePreview || !showImage)}
+      <Tap
+        onPress={onPress ?? (() => setPreviewOpen(true))}
+        accessibilityLabel={onPress ? 'Change photo' : `View photo of ${name}`}
       >
         {content}
-      </TouchableOpacity>
+      </Tap>
 
-      {/* Fullscreen Avatar Modal Viewer */}
-      {showImage && (
+      {canPreview && (
         <Modal
-          visible={modalVisible}
+          visible={previewOpen}
           transparent
           animationType="fade"
-          onRequestClose={() => setModalVisible(false)}
+          statusBarTranslucent
+          navigationBarTranslucent
+          onRequestClose={() => setPreviewOpen(false)}
         >
-          <View style={styles.modalBg}>
-            <TouchableOpacity
-              style={styles.modalClose}
-              onPress={() => setModalVisible(false)}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.modalCloseText}>✕</Text>
-            </TouchableOpacity>
-
-            <Image
-              source={{ uri }}
-              style={styles.previewImage}
-              resizeMode="contain"
-            />
-
-            <Text style={styles.modalTitle}>{name}</Text>
+          <View style={styles.preview}>
+            <View style={[styles.previewHeader, { paddingTop: insets.top + spacing[2] }]}>
+              <Text style={styles.previewName} numberOfLines={1}>
+                {name}
+              </Text>
+              <IconButton
+                icon="close"
+                label="Close photo"
+                filled
+                onPress={() => setPreviewOpen(false)}
+              />
+            </View>
+            <Image source={{ uri }} style={styles.previewImage} resizeMode="contain" />
           </View>
         </Modal>
       )}
@@ -137,48 +125,20 @@ export function Avatar({
 }
 
 const styles = StyleSheet.create({
-  container: {
+  container: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  initials: { fontWeight: fontWeight.semibold, color: darkColors.textPrimary },
+  preview: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.94)' },
+  previewHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
+    gap: spacing[3],
+    paddingHorizontal: spacing[5],
   },
-  initials: {
-    fontWeight: fontWeight.bold,
-    letterSpacing: 1,
-  },
-  modalBg: {
+  previewName: {
+    ...typography.h3,
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.92)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing[4],
+    color: darkColors.textPrimary,
+    fontWeight: fontWeight.semibold,
   },
-  modalClose: {
-    position: 'absolute',
-    top: spacing[10],
-    right: spacing[6],
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 10,
-  },
-  modalCloseText: {
-    fontSize: 20,
-    color: '#FFFFFF',
-    fontWeight: fontWeight.bold,
-  },
-  previewImage: {
-    width: '90%',
-    height: '65%',
-    borderRadius: radius.lg,
-  },
-  modalTitle: {
-    ...typography.h2,
-    color: '#FFFFFF',
-    marginTop: spacing[4],
-    fontWeight: fontWeight.bold,
-  },
+  previewImage: { flex: 1, margin: spacing[4] },
 });

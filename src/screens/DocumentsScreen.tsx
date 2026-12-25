@@ -1,135 +1,131 @@
 // OfflineLedger — Documents Screen
-// 2-col grid of user document images. Camera/gallery add, zoomable viewer, long-press delete.
+// Two-column grid of a client's document photos, with a zoomable viewer.
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
-  View,
-  Text,
-  FlatList,
-  TouchableOpacity,
-  StyleSheet,
-  Modal,
-  TextInput,
   Alert,
-  Dimensions,
-  KeyboardAvoidingView,
-  Platform,
-  ActivityIndicator,
+  FlatList,
   ListRenderItem,
+  Modal,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
 import ImageViewer from 'react-native-image-zoom-viewer';
 import { Q } from '@nozbe/watermelondb';
-import { DocumentThumb, TILE_SIZE } from '../components/DocumentThumb';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { DocumentThumb, GRID_GAP } from '../components/DocumentThumb';
 import { BottomSheet } from '../components/BottomSheet';
+import { CustomModal } from '../components/CustomModal';
+import {
+  Appear,
+  Button,
+  EmptyState,
+  Fab,
+  Field,
+  IconButton,
+  Sheet,
+} from '../components/ui';
 import { useImagePicker } from '../hooks/useImagePicker';
 import { Document } from '../db/models/Document';
 import { database, documentsCollection } from '../db';
 import { deletePrivateFile, toImageUri } from '../utils/fileStorage';
-import { CustomModal } from '../components/CustomModal';
 import { darkColors } from '../theme/colors';
 import { typography, fontWeight } from '../theme/typography';
-import { spacing, radius, shadow } from '../theme/spacing';
+import { spacing } from '../theme/spacing';
+import { haptic } from '../utils/haptics';
 
 interface DocumentsScreenProps {
   userId: string;
 }
 
-// ── Title Input Modal ────────────────────────────────────────────────────────
+// ── Name the new document ───────────────────────────────────────────────────
 
-interface TitleModalProps {
+interface TitleSheetProps {
   visible: boolean;
-  imagePath: string;
+  saving: boolean;
   onSave: (title: string) => void;
   onCancel: () => void;
 }
 
-function TitleModal({ visible, imagePath, onSave, onCancel }: TitleModalProps) {
+function TitleSheet({ visible, saving, onSave, onCancel }: TitleSheetProps) {
   const [title, setTitle] = useState('');
+  const titleRef = useRef<TextInput>(null);
+
+  useEffect(() => {
+    if (visible) setTitle('');
+  }, [visible]);
 
   const handleSave = () => {
-    const trimmed = title.trim();
-    setTitle('');
-    onSave(trimmed || 'Untitled');
-  };
-
-  const handleCancel = () => {
-    setTitle('');
-    onCancel();
+    if (!saving) onSave(title.trim() || 'Untitled');
   };
 
   return (
-    <Modal
+    <Sheet
       visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={handleCancel}
+      onClose={onCancel}
+      title="Name this document"
+      initialFocus={titleRef}
     >
-      <KeyboardAvoidingView
-        style={styles.modalOverlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      >
-        <View style={styles.titleModal}>
-          <Text style={styles.titleModalHeading}>Name this document</Text>
-          <Text style={styles.titleModalHint}>
-            e.g. "CNIC Front", "Contract", "Receipt"
-          </Text>
-          <TextInput
-            style={styles.titleInput}
-            value={title}
-            onChangeText={setTitle}
-            placeholder="Document title (optional)"
-            placeholderTextColor={darkColors.textDisabled}
-            autoFocus
-            maxLength={60}
-            returnKeyType="done"
-            onSubmitEditing={handleSave}
-          />
-          <View style={styles.titleModalActions}>
-            <TouchableOpacity style={styles.cancelBtn} onPress={handleCancel}>
-              <Text style={styles.cancelBtnText}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
-              <Text style={styles.saveBtnText}>Save</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      <Field
+        label="Title (optional)"
+        onChangeText={setTitle}
+        placeholder="CNIC front"
+        ref={titleRef}
+        maxLength={60}
+        returnKeyType="done"
+        onSubmitEditing={handleSave}
+      />
+      <Button
+        label="Save document"
+        onPress={handleSave}
+        loading={saving}
+        feedback={null}
+      />
+    </Sheet>
   );
 }
 
-// ── Documents Screen ─────────────────────────────────────────────────────────
+// ── Documents Screen ────────────────────────────────────────────────────────
+
+const keyExtractor = (item: Document) => item.id;
+const renderNothing = () => <View />;
 
 export function DocumentsScreen({ userId }: DocumentsScreenProps) {
-  const [documents, setDocuments]           = useState<Document[]>([]);
-  const [sheetVisible, setSheetVisible]     = useState(false);
-  const [titleModalVisible, setTitleModal]  = useState(false);
-  const [pendingImagePath, setPendingPath]  = useState<string>('');
-  const [viewerVisible, setViewerVisible]   = useState(false);
-  const [viewerIndex, setViewerIndex]       = useState(0);
-  const [saving, setSaving]                 = useState(false);
+  const insets = useSafeAreaInsets();
+  const [documents, setDocuments] = useState<Document[]>([]);
+  // Nothing is drawn until the records are in, so a wrong figure never flashes up
+  const [loaded, setLoaded] = useState(false);
+  const [sheetVisible, setSheetVisible] = useState(false);
+  const [titleVisible, setTitleVisible] = useState(false);
+  const [pendingImagePath, setPendingPath] = useState('');
+  const [viewerVisible, setViewerVisible] = useState(false);
+  const [viewerIndex, setViewerIndex] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Document | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  // ── Live DB subscription filtered by userId ──────────────────────────────
   useEffect(() => {
     const subscription = documentsCollection
       .query(Q.where('user_id', userId))
       .observe()
-      .subscribe(docs => setDocuments(docs));
+      .subscribe(rows => {
+        setDocuments(rows);
+        setLoaded(true);
+      });
     return () => subscription.unsubscribe();
   }, [userId]);
 
-  // ── Image picker — copies to private storage, then shows title prompt ─────
+  // Picker copies to private storage, then we ask for a title
   const { pickFromCamera, pickFromGallery } = useImagePicker({
     subDir: `docs/${userId}`,
-    onSuccess: (privatePath) => {
+    onSuccess: privatePath => {
       setPendingPath(privatePath);
-      setTitleModal(true);
+      setTitleVisible(true);
     },
-    onError: (msg) => Alert.alert('Photo Error', msg),
-    onCancel: () => {},
+    onError: msg => Alert.alert('Could not add the photo', msg),
   });
 
-  // ── Save document to WatermelonDB ─────────────────────────────────────────
   const handleSaveDocument = useCallback(
     async (title: string) => {
       if (!pendingImagePath) return;
@@ -137,15 +133,17 @@ export function DocumentsScreen({ userId }: DocumentsScreenProps) {
       try {
         await database.write(async () => {
           await documentsCollection.create(record => {
-            record.userId    = userId;
-            record.title     = title;
+            record.userId = userId;
+            record.title = title;
             record.imagePath = pendingImagePath;
           });
         });
+        haptic('success');
         setPendingPath('');
-        setTitleModal(false);
+        setTitleVisible(false);
       } catch (err: any) {
-        Alert.alert('Save Failed', err?.message ?? 'Could not save document');
+        haptic('error');
+        Alert.alert('Document not saved', err?.message ?? 'Please try again.');
       } finally {
         setSaving(false);
       }
@@ -153,367 +151,222 @@ export function DocumentsScreen({ userId }: DocumentsScreenProps) {
     [pendingImagePath, userId],
   );
 
-  // ── Cancel title entry — clean up the already-copied file ─────────────────
+  // Cancelling the title also removes the file that was already copied
   const handleCancelTitle = useCallback(async () => {
-    setTitleModal(false);
+    if (saving) return;
+    setTitleVisible(false);
     if (pendingImagePath) {
       await deletePrivateFile(pendingImagePath);
       setPendingPath('');
     }
-  }, [pendingImagePath]);
+  }, [pendingImagePath, saving]);
 
-  // ── Open full-screen viewer ───────────────────────────────────────────────
   const handleDocPress = useCallback(
     (doc: Document) => {
-      const idx = documents.findIndex(d => d.id === doc.id);
-      setViewerIndex(Math.max(0, idx));
+      setViewerIndex(
+        Math.max(
+          0,
+          documents.findIndex(d => d.id === doc.id),
+        ),
+      );
       setViewerVisible(true);
     },
     [documents],
   );
 
-  // Delete document state
-  const [deleteTargetDoc, setDeleteTargetDoc] = useState<Document | null>(null);
-  const [isDeletingDoc, setIsDeletingDoc]     = useState(false);
-
-  // ── Long-press delete trigger ──────────────────────────────────────────────
-  const handleDocLongPress = useCallback((doc: Document) => {
-    setDeleteTargetDoc(doc);
-  }, []);
-
-  // ── Confirm delete document ────────────────────────────────────────────────
-  const handleConfirmDeleteDoc = useCallback(async () => {
-    if (!deleteTargetDoc) return;
-    setIsDeletingDoc(true);
+  const handleConfirmDelete = useCallback(async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      if (deleteTargetDoc.imagePath) {
-        await deletePrivateFile(deleteTargetDoc.imagePath);
-      }
-      await database.write(() => deleteTargetDoc.destroyPermanently());
-      setDeleteTargetDoc(null);
+      const file = deleteTarget.imagePath;
+      await database.write(() => deleteTarget.destroyPermanently());
+      if (file) await deletePrivateFile(file);
+      haptic('success');
+      setDeleteTarget(null);
     } catch (err) {
       console.warn('[DocumentsScreen] Delete doc error:', err);
+      haptic('error');
     } finally {
-      setIsDeletingDoc(false);
+      setDeleting(false);
     }
-  }, [deleteTargetDoc]);
+  }, [deleteTarget]);
 
-  // ── Prepare image URL list for ImageViewer ────────────────────────────────
-  const imageUrls = documents.map(doc => ({
-    url: toImageUri(doc.imagePath) ?? '',
-    props: { resizeMode: 'contain' as const },
-  }));
-
-  // ── Render ─────────────────────────────────────────────────────────────────
   const renderItem: ListRenderItem<Document> = useCallback(
     ({ item }) => (
       <DocumentThumb
         document={item}
         onPress={handleDocPress}
-        onLongPress={handleDocLongPress}
+        onLongPress={setDeleteTarget}
       />
     ),
-    [handleDocPress, handleDocLongPress],
+    [handleDocPress],
   );
 
-  const keyExtractor = useCallback((item: Document) => item.id, []);
+  const closeViewer = () => setViewerVisible(false);
+  const viewed = documents[viewerIndex];
+  const fabBottom = Math.max(insets.bottom, 12) + spacing[3];
 
   return (
     <View style={styles.screen}>
-      {/* ── Document Grid ──────────────────────────────────────────────── */}
-      <FlatList
-        data={documents}
-        keyExtractor={keyExtractor}
-        renderItem={renderItem}
-        numColumns={2}
-        columnWrapperStyle={styles.row}
-        contentContainerStyle={[
-          styles.gridContent,
-          documents.length === 0 && styles.gridEmpty,
-        ]}
-        ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Text style={styles.emptyIcon}>📄</Text>
-            <Text style={styles.emptyTitle}>No documents yet</Text>
-            <Text style={styles.emptyHint}>
-              Tap the + button to add a photo from camera or gallery
-            </Text>
-          </View>
-        }
-        showsVerticalScrollIndicator={false}
-        initialNumToRender={8}
+      {loaded && (
+        <Appear style={styles.screen}>
+          <FlatList
+            data={documents}
+            keyExtractor={keyExtractor}
+            renderItem={renderItem}
+            numColumns={2}
+            columnWrapperStyle={styles.row}
+            ListEmptyComponent={
+              <EmptyState
+                icon="documents-outline"
+                title="No documents yet"
+                hint="Add photos of a CNIC, contract or receipt to keep them with this client."
+              />
+            }
+            ListFooterComponent={
+              documents.length > 0 ? (
+                <Text style={styles.footnote}>
+                  Hold a document to delete it
+                </Text>
+              ) : null
+            }
+            contentContainerStyle={[
+              styles.grid,
+              { paddingBottom: fabBottom + 76 },
+            ]}
+            showsVerticalScrollIndicator={false}
+            initialNumToRender={8}
+          />
+        </Appear>
+      )}
+
+      <Fab
+        label="Add document"
+        onPress={() => setSheetVisible(true)}
+        bottom={fabBottom}
+        loading={saving}
       />
 
-      {/* ── FAB ─────────────────────────────────────────────────────────── */}
-      <TouchableOpacity
-        style={styles.fab}
-        onPress={() => setSheetVisible(true)}
-        activeOpacity={0.85}
-      >
-        {saving ? (
-          <ActivityIndicator color={darkColors.textOnPrimary} />
-        ) : (
-          <Text style={styles.fabIcon}>+</Text>
-        )}
-      </TouchableOpacity>
-
-      {/* ── Source Picker Bottom Sheet ───────────────────────────────────── */}
       <BottomSheet
         visible={sheetVisible}
         onClose={() => setSheetVisible(false)}
-        title="Add Document"
-        subtitle="Choose a source for your document photo"
+        title="Add a document"
         actions={[
           {
-            label: 'Take Photo',
-            icon: '📷',
+            label: 'Take a photo',
+            icon: 'camera-outline',
             onPress: pickFromCamera,
           },
           {
-            label: 'Choose from Gallery',
-            icon: '🖼️',
+            label: 'Choose from gallery',
+            icon: 'images-outline',
             onPress: pickFromGallery,
           },
         ]}
       />
 
-      {/* ── Title Input Modal ────────────────────────────────────────────── */}
-      <TitleModal
-        visible={titleModalVisible}
-        imagePath={pendingImagePath}
+      <TitleSheet
+        visible={titleVisible}
+        saving={saving}
         onSave={handleSaveDocument}
         onCancel={handleCancelTitle}
       />
 
-      {/* ── Full-screen Zoomable Viewer ──────────────────────────────────── */}
       <Modal
         visible={viewerVisible}
-        transparent={false}
         animationType="fade"
         statusBarTranslucent
-        onRequestClose={() => setViewerVisible(false)}
+        navigationBarTranslucent
+        onRequestClose={closeViewer}
       >
-        <View style={styles.viewerContainer}>
-          {/* Close button */}
-          <TouchableOpacity
-            style={styles.viewerCloseBtn}
-            onPress={() => setViewerVisible(false)}
+        <View style={styles.viewer}>
+          <View
+            style={[
+              styles.viewerHeader,
+              { paddingTop: insets.top + spacing[2] },
+            ]}
           >
-            <Text style={styles.viewerCloseText}>✕</Text>
-          </TouchableOpacity>
-
-          {/* Document title at top */}
-          {documents[viewerIndex] && (
-            <View style={styles.viewerTitleBar}>
+            <View style={styles.viewerText}>
               <Text style={styles.viewerTitle} numberOfLines={1}>
-                {documents[viewerIndex].title || 'Document'}
+                {viewed?.title || 'Document'}
               </Text>
-              <Text style={styles.viewerCounter}>
-                {viewerIndex + 1} / {documents.length}
+              <Text style={styles.viewerCount}>
+                {viewerIndex + 1} of {documents.length}
               </Text>
             </View>
-          )}
-
+            <IconButton
+              icon="close"
+              label="Close document"
+              filled
+              onPress={closeViewer}
+            />
+          </View>
           <ImageViewer
-            imageUrls={imageUrls}
+            imageUrls={documents.map(doc => ({
+              url: toImageUri(doc.imagePath) ?? '',
+            }))}
             index={viewerIndex}
             onChange={idx => setViewerIndex(idx ?? 0)}
             enableSwipeDown
-            onSwipeDown={() => setViewerVisible(false)}
-            onCancel={() => setViewerVisible(false)}
+            onSwipeDown={closeViewer}
+            onCancel={closeViewer}
             saveToLocalByLongPress={false}
             enableImageZoom
             backgroundColor={darkColors.background}
-            renderIndicator={() => null} // We render our own counter
-            style={{ flex: 1 }}
+            renderIndicator={renderNothing}
+            style={styles.viewerImage}
           />
         </View>
       </Modal>
 
-      {/* Delete Document Custom Modal (Danger: 2 buttons, Cancel gray & Delete Red) */}
       <CustomModal
-        visible={Boolean(deleteTargetDoc)}
-        title="Delete Document"
-        icon="🗑️"
+        visible={!!deleteTarget}
+        title="Delete this document?"
         variant="danger"
         message={
-          deleteTargetDoc
-            ? `Delete "${deleteTargetDoc.title || 'this document'}"? This cannot be undone.`
+          deleteTarget
+            ? `“${
+                deleteTarget.title || 'Untitled'
+              }” will be removed from this phone. This can't be undone.`
             : ''
         }
-        confirmText="Delete"
-        cancelText="Cancel"
-        loading={isDeletingDoc}
-        onConfirm={handleConfirmDeleteDoc}
-        onCancel={() => setDeleteTargetDoc(null)}
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
       />
     </View>
   );
 }
 
-// ── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: darkColors.background },
-
-  // Grid
-  gridContent: {
-    padding: spacing[4],
-    paddingBottom: 90,
-    gap: spacing[2],
+  grid: {
+    flexGrow: 1,
+    paddingHorizontal: spacing[4],
+    paddingTop: spacing[4],
+    gap: spacing[5],
   },
-  gridEmpty: { flex: 1 },
-  row: {
-    gap: spacing[2],
-    justifyContent: 'flex-start',
-  },
-
-  // Empty state
-  emptyContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing[8],
-    gap: spacing[3],
-  },
-  emptyIcon:  { fontSize: 64 },
-  emptyTitle: { ...typography.h3, color: darkColors.textPrimary, textAlign: 'center' },
-  emptyHint:  {
+  row: { gap: GRID_GAP },
+  footnote: {
     ...typography.bodySmall,
     color: darkColors.textSecondary,
     textAlign: 'center',
-    lineHeight: 20,
   },
 
-  // FAB
-  fab: {
-    position: 'absolute',
-    bottom: spacing[5],
-    right: spacing[5],
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: darkColors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: darkColors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
-    shadowRadius: 12,
-    elevation: 10,
-  },
-  fabIcon: {
-    fontSize: 28,
-    color: darkColors.textOnPrimary,
-    lineHeight: 32,
-    fontWeight: fontWeight.bold,
-  },
-
-  // Title modal
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: darkColors.overlay,
-    justifyContent: 'flex-end',
-    paddingHorizontal: spacing[4],
-    paddingBottom: spacing[8],
-  },
-  titleModal: {
-    backgroundColor: darkColors.surface,
-    borderRadius: radius['2xl'],
-    padding: spacing[5],
-    gap: spacing[3],
-    borderWidth: 1,
-    borderColor: darkColors.border,
-  },
-  titleModalHeading: {
-    ...typography.h3,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.semibold,
-  },
-  titleModalHint: {
-    ...typography.bodySmall,
-    color: darkColors.textSecondary,
-    marginTop: -spacing[1],
-  },
-  titleInput: {
-    backgroundColor: darkColors.surfaceVariant,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: darkColors.border,
-    paddingHorizontal: spacing[4],
-    paddingVertical: spacing[3],
-    ...typography.bodyMedium,
-    color: darkColors.textPrimary,
-  },
-  titleModalActions: {
+  viewer: { flex: 1, backgroundColor: darkColors.background },
+  viewerHeader: {
     flexDirection: 'row',
-    gap: spacing[3],
-    justifyContent: 'flex-end',
-  },
-  cancelBtn: {
-    paddingVertical: spacing[2] + 2,
-    paddingHorizontal: spacing[4],
-    borderRadius: radius.md,
-  },
-  cancelBtnText: {
-    ...typography.labelLarge,
-    color: darkColors.textSecondary,
-  },
-  saveBtn: {
-    paddingVertical: spacing[2] + 2,
-    paddingHorizontal: spacing[5],
-    borderRadius: radius.md,
-    backgroundColor: darkColors.primary,
-  },
-  saveBtnText: {
-    ...typography.labelLarge,
-    color: darkColors.textOnPrimary,
-    fontWeight: fontWeight.bold,
-  },
-
-  // Full-screen viewer
-  viewerContainer: {
-    flex: 1,
-    backgroundColor: darkColors.background,
-  },
-  viewerCloseBtn: {
-    position: 'absolute',
-    top: spacing[10],
-    right: spacing[4],
-    zIndex: 10,
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(0,0,0,0.55)',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: spacing[3],
+    paddingHorizontal: spacing[5],
+    paddingBottom: spacing[3],
   },
-  viewerCloseText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: fontWeight.bold,
-  },
-  viewerTitleBar: {
-    position: 'absolute',
-    top: spacing[10],
-    left: spacing[4],
-    right: 60,
-    zIndex: 10,
-    gap: 2,
-  },
+  viewerText: { flex: 1 },
   viewerTitle: {
     ...typography.h3,
-    color: '#FFFFFF',
     fontWeight: fontWeight.semibold,
-    textShadowColor: 'rgba(0,0,0,0.8)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 4,
+    color: darkColors.textPrimary,
   },
-  viewerCounter: {
-    ...typography.labelSmall,
-    color: 'rgba(255,255,255,0.7)',
-    textShadowColor: 'rgba(0,0,0,0.8)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 4,
-  },
+  viewerCount: { ...typography.bodySmall, color: darkColors.textSecondary },
+  viewerImage: { flex: 1 },
 });

@@ -1,15 +1,14 @@
-// OfflineLedger — DocumentThumb Component
-// Single grid tile in the documents grid: thumbnail image + title + long-press delete
+// OfflineLedger — DocumentThumb: one tile in the two-column documents grid
 import React, { useState } from 'react';
 import {
-  View,
-  Text,
-  TouchableOpacity,
+  ActivityIndicator,
   Image,
   StyleSheet,
-  Dimensions,
-  ActivityIndicator,
+  Text,
+  useWindowDimensions,
+  View,
 } from 'react-native';
+import { Icon, Tap } from './ui';
 import { Document } from '../db/models/Document';
 import { toImageUri } from '../utils/fileStorage';
 import { darkColors } from '../theme/colors';
@@ -17,11 +16,7 @@ import { typography, fontWeight } from '../theme/typography';
 import { spacing, radius } from '../theme/spacing';
 import { formatDate } from '../utils/formatters';
 
-const SCREEN_WIDTH = Dimensions.get('window').width;
-const GRID_COLUMNS = 2;
-const GRID_GAP = spacing[2];
-const TILE_SIZE =
-  (SCREEN_WIDTH - spacing[4] * 2 - GRID_GAP * (GRID_COLUMNS - 1)) / GRID_COLUMNS;
+export const GRID_GAP = spacing[3];
 
 interface DocumentThumbProps {
   document: Document;
@@ -30,20 +25,24 @@ interface DocumentThumbProps {
 }
 
 export function DocumentThumb({ document, onPress, onLongPress }: DocumentThumbProps) {
+  const { width } = useWindowDimensions();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const uri = toImageUri(document.imagePath);
+  const tile = (width - spacing[4] * 2 - GRID_GAP) / 2;
+  const title = document.title || 'Untitled';
 
   return (
-    <TouchableOpacity
-      style={styles.tile}
+    <Tap
+      style={{ width: tile }}
       onPress={() => onPress(document)}
       onLongPress={() => onLongPress(document)}
       delayLongPress={400}
-      activeOpacity={0.8}
+      scaleTo={0.97}
+      accessibilityLabel={title}
+      accessibilityHint="Opens the document. Hold to delete it."
     >
-      {/* Image */}
-      <View style={styles.imageWrap}>
+      <View style={[styles.imageWrap, { height: tile }]}>
         {uri && !error ? (
           <>
             <Image
@@ -52,98 +51,51 @@ export function DocumentThumb({ document, onPress, onLongPress }: DocumentThumbP
               resizeMode="cover"
               onLoadStart={() => setLoading(true)}
               onLoadEnd={() => setLoading(false)}
-              onError={() => { setError(true); setLoading(false); }}
+              onError={() => {
+                setError(true);
+                setLoading(false);
+              }}
             />
             {loading && (
-              <View style={styles.loadingOverlay}>
+              <View style={styles.loading}>
                 <ActivityIndicator color={darkColors.primary} size="small" />
               </View>
             )}
           </>
         ) : (
-          <View style={styles.errorPlaceholder}>
-            <Text style={styles.errorIcon}>🖼️</Text>
-            <Text style={styles.errorText}>Image missing</Text>
+          <View style={styles.missing}>
+            <Icon name="image-outline" size={30} color={darkColors.textSecondary} />
+            <Text style={styles.meta}>Image missing</Text>
           </View>
         )}
-
-        {/* Long-press hint badge */}
-        <View style={styles.hintBadge}>
-          <Text style={styles.hintText}>Hold to delete</Text>
-        </View>
       </View>
-
-      {/* Caption */}
-      <View style={styles.caption}>
-        <Text style={styles.title} numberOfLines={1}>
-          {document.title || 'Untitled'}
-        </Text>
-        <Text style={styles.date}>{formatDate(document.createdAt)}</Text>
-      </View>
-    </TouchableOpacity>
+      <Text style={styles.title} numberOfLines={1}>
+        {title}
+      </Text>
+      <Text style={styles.meta}>{formatDate(document.createdAt)}</Text>
+    </Tap>
   );
 }
 
-export { TILE_SIZE };
-
 const styles = StyleSheet.create({
-  tile: {
-    width: TILE_SIZE,
-    backgroundColor: darkColors.card,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: darkColors.cardBorder,
+  imageWrap: {
+    borderRadius: radius.md,
+    backgroundColor: darkColors.surface,
     overflow: 'hidden',
   },
-  imageWrap: {
-    width: TILE_SIZE,
-    height: TILE_SIZE,
-    backgroundColor: darkColors.surfaceVariant,
-  },
-  image: {
-    width: '100%',
-    height: '100%',
-  },
-  loadingOverlay: {
-    ...StyleSheet.absoluteFillObject,
+  image: { width: '100%', height: '100%' },
+  loading: {
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: darkColors.surfaceVariant,
+    backgroundColor: darkColors.surface,
   },
-  errorPlaceholder: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing[1],
-  },
-  errorIcon: { fontSize: 32 },
-  errorText: { ...typography.labelSmall, color: darkColors.textDisabled },
-  hintBadge: {
-    position: 'absolute',
-    bottom: spacing[1],
-    right: spacing[1],
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing[1] + 2,
-    paddingVertical: 2,
-  },
-  hintText: {
-    fontSize: 9,
-    color: 'rgba(255,255,255,0.7)',
-  },
-  caption: {
-    paddingHorizontal: spacing[2],
-    paddingVertical: spacing[2],
-    gap: 2,
-  },
+  missing: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing[2] },
   title: {
-    ...typography.labelMedium,
-    color: darkColors.textPrimary,
+    ...typography.labelLarge,
     fontWeight: fontWeight.semibold,
+    color: darkColors.textPrimary,
+    marginTop: spacing[2],
   },
-  date: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-    fontSize: 10,
-  },
+  meta: { ...typography.bodySmall, color: darkColors.textSecondary },
 });

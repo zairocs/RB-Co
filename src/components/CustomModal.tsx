@@ -1,24 +1,29 @@
-// OfflineLedger — Universal Dynamic Custom Modal & Alert Dialog
-import React from 'react';
+// OfflineLedger — CustomModal: confirmations and alerts
+import React, { useEffect, useRef } from 'react';
 import {
-  View,
-  Text,
+  Animated,
   Modal,
-  TouchableOpacity,
+  Pressable,
   StyleSheet,
-  ActivityIndicator,
+  Text,
+  View,
 } from 'react-native';
+import { Button, Icon } from './ui';
 import { darkColors } from '../theme/colors';
 import { typography, fontWeight } from '../theme/typography';
-import { spacing, radius, shadow } from '../theme/spacing';
+import { usePresence } from '../theme/motion';
+import { spacing, radius } from '../theme/spacing';
+import { haptic, HapticType } from '../utils/haptics';
 
-export type ModalVariant = 'danger' | 'warning' | 'info' | 'success';
+export type ModalVariant = 'danger' | 'warning' | 'error' | 'info' | 'success';
 
 export interface CustomModalProps {
   visible: boolean;
   title: string;
   message: string;
+  /** danger = confirms deleting something; error = reports that something failed */
   variant?: ModalVariant;
+  /** Ionicons name; each variant has a sensible default */
   icon?: string;
   confirmText?: string;
   cancelText?: string | null;
@@ -29,138 +34,134 @@ export interface CustomModalProps {
   onDismiss?: () => void;
 }
 
-const variantStyles: Record<
+const VARIANTS: Record<
   ModalVariant,
-  {
-    defaultIcon: string;
-    iconBg: string;
-    iconBorder: string;
-    confirmBg: string;
-    confirmText: string;
-  }
+  { icon: string; color: string; tint: string; feedback: HapticType }
 > = {
   danger: {
-    defaultIcon: '🗑️',
-    iconBg: 'rgba(229, 57, 53, 0.15)',
-    iconBorder: 'rgba(229, 57, 53, 0.35)',
-    confirmBg: '#E53935', // Red button for destructive delete actions
-    confirmText: '#FFFFFF',
+    icon: 'trash-outline',
+    color: darkColors.over,
+    tint: darkColors.overTint,
+    feedback: 'press',
   },
   warning: {
-    defaultIcon: '⚠️',
-    iconBg: 'rgba(255, 255, 255, 0.10)',
-    iconBorder: 'rgba(255, 255, 255, 0.22)',
-    confirmBg: darkColors.surfaceVariant, // Dark Gray (#333333)
-    confirmText: darkColors.textPrimary,   // White (#FFFFFF)
+    icon: 'warning-outline',
+    color: darkColors.warning,
+    tint: 'rgba(251, 191, 36, 0.13)',
+    feedback: 'press',
+  },
+  error: {
+    icon: 'alert-circle-outline',
+    color: darkColors.over,
+    tint: darkColors.overTint,
+    feedback: 'error',
   },
   info: {
-    defaultIcon: 'ℹ️',
-    iconBg: 'rgba(255, 255, 255, 0.10)',
-    iconBorder: 'rgba(255, 255, 255, 0.22)',
-    confirmBg: darkColors.surfaceVariant, // Dark Gray (#333333)
-    confirmText: darkColors.textPrimary,   // White (#FFFFFF)
+    icon: 'information-circle-outline',
+    color: darkColors.accentText,
+    tint: darkColors.accentTint,
+    feedback: 'selection',
   },
   success: {
-    defaultIcon: '✅',
-    iconBg: 'rgba(255, 255, 255, 0.10)',
-    iconBorder: 'rgba(255, 255, 255, 0.22)',
-    confirmBg: darkColors.surfaceVariant, // Dark Gray (#333333)
-    confirmText: darkColors.textPrimary,   // White (#FFFFFF)
+    icon: 'checkmark-circle-outline',
+    color: darkColors.paid,
+    tint: darkColors.paidTint,
+    feedback: 'success',
   },
 };
 
-export function CustomModal({
-  visible,
-  title,
-  message,
-  variant = 'info',
-  icon,
-  confirmText,
-  cancelText = 'Cancel',
-  singleButton = false,
-  loading = false,
-  onConfirm,
-  onCancel,
-  onDismiss,
-}: CustomModalProps) {
-  const currentVariant = variantStyles[variant] || variantStyles.info;
-  const displayIcon = icon || currentVariant.defaultIcon;
-  const defaultConfirmText = confirmText || (variant === 'danger' ? 'Delete' : 'OK');
-  const isSingleButton = singleButton || cancelText === null || !onCancel;
+export function CustomModal(props: CustomModalProps) {
+  const { visible } = props;
+  const { mounted, progress } = usePresence(visible);
+  // Callers often clear the text as they close it, so keep the last words while it fades out
+  const last = useRef(props);
+  if (visible) last.current = props;
+  const {
+    title,
+    message,
+    variant = 'info',
+    icon,
+    confirmText,
+    cancelText = 'Cancel',
+    singleButton = false,
+    loading = false,
+    onConfirm,
+    onCancel,
+    onDismiss,
+  } = last.current;
+  const { icon: defaultIcon, color, tint, feedback } = VARIANTS[variant];
+  const showCancel = !singleButton && cancelText !== null && !!onCancel;
 
-  const handleBackdropPress = () => {
-    if (loading) return;
+  useEffect(() => {
+    if (visible) haptic(feedback);
+  }, [visible, feedback]);
+
+  const handleDismiss = () => {
+    if (loading || !visible) return;
     if (onCancel) onCancel();
     else onConfirm();
   };
 
   return (
     <Modal
-      visible={visible}
+      visible={mounted}
       transparent
-      animationType="fade"
+      animationType="none"
       statusBarTranslucent
-      onRequestClose={handleBackdropPress}
+      navigationBarTranslucent
+      onRequestClose={handleDismiss}
       onDismiss={onDismiss}
     >
-      <TouchableOpacity
-        style={styles.overlay}
-        activeOpacity={1}
-        onPress={handleBackdropPress}
+      <Animated.View
+        style={[styles.overlay, { opacity: progress }]}
+        pointerEvents={visible ? 'auto' : 'none'}
       >
-        <TouchableOpacity style={styles.dialogCard} activeOpacity={1}>
-          {/* Dynamic Icon Badge */}
-          <View
-            style={[
-              styles.iconCircle,
-              {
-                backgroundColor: currentVariant.iconBg,
-                borderColor: currentVariant.iconBorder,
-              },
-            ]}
-          >
-            <Text style={styles.iconText}>{displayIcon}</Text>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={handleDismiss}
+          accessible={false}
+        />
+        <Animated.View
+          style={[
+            styles.dialog,
+            {
+              transform: [
+                {
+                  scale: progress.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.92, 1],
+                  }),
+                },
+              ],
+            },
+          ]}
+          accessibilityViewIsModal
+        >
+          <View style={[styles.iconWrap, { backgroundColor: tint }]}>
+            <Icon name={icon ?? defaultIcon} size={26} color={color} />
           </View>
-
-          {/* Title & Message */}
           <Text style={styles.title}>{title}</Text>
-          {Boolean(message) && <Text style={styles.message}>{message}</Text>}
-
-          {/* Actions Row */}
-          <View style={styles.actionsRow}>
-            {!isSingleButton && onCancel && (
-              <TouchableOpacity
-                style={styles.cancelBtn}
-                onPress={onCancel}
+          {!!message && <Text style={styles.message}>{message}</Text>}
+          <View style={styles.actions}>
+            {showCancel && (
+              <Button
+                label={cancelText ?? 'Cancel'}
+                variant="secondary"
+                onPress={onCancel!}
                 disabled={loading}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.cancelText}>{cancelText}</Text>
-              </TouchableOpacity>
+                style={styles.action}
+              />
             )}
-
-            <TouchableOpacity
-              style={[
-                styles.confirmBtn,
-                { backgroundColor: currentVariant.confirmBg },
-                isSingleButton && styles.fullWidthBtn,
-                loading && styles.disabledBtn,
-              ]}
+            <Button
+              label={confirmText ?? (variant === 'danger' ? 'Delete' : 'OK')}
+              variant={variant === 'danger' ? 'danger' : 'primary'}
               onPress={onConfirm}
-              disabled={loading}
-              activeOpacity={0.8}
-            >
-              {loading ? (
-                <ActivityIndicator size="small" color={currentVariant.confirmText} />
-              ) : (
-                <Text style={[styles.confirmText, { color: currentVariant.confirmText }]}>
-                  {defaultConfirmText}
-                </Text>
-              )}
-            </TouchableOpacity>
+              loading={loading}
+              style={styles.action}
+            />
           </View>
-        </TouchableOpacity>
-      </TouchableOpacity>
+        </Animated.View>
+      </Animated.View>
     </Modal>
   );
 }
@@ -168,88 +169,40 @@ export function CustomModal({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.82)',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing[6],
+    backgroundColor: darkColors.overlay,
   },
-  dialogCard: {
+  dialog: {
     width: '100%',
-    maxWidth: 340,
-    backgroundColor: darkColors.card,
-    borderRadius: radius.xl,
+    maxWidth: 380,
     padding: spacing[5],
-    alignItems: 'center',
-    borderWidth: 1.2,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    ...shadow.lg,
+    borderRadius: radius.xl,
+    backgroundColor: darkColors.surface,
   },
-  iconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+  iconWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: 18,
+    alignSelf: 'center',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: spacing[3],
-    borderWidth: 1,
-  },
-  iconText: {
-    fontSize: 26,
   },
   title: {
-    ...typography.h3,
-    color: darkColors.textPrimary,
+    ...typography.h2,
     fontWeight: fontWeight.bold,
+    color: darkColors.textPrimary,
+    marginTop: spacing[4],
     textAlign: 'center',
-    marginBottom: spacing[2],
   },
   message: {
     ...typography.bodyMedium,
     color: darkColors.textSecondary,
+    lineHeight: 22,
+    marginTop: spacing[2],
     textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: spacing[5],
   },
-  actionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing[3],
-    width: '100%',
-  },
-  cancelBtn: {
-    flex: 1,
-    paddingVertical: spacing[3],
-    borderRadius: radius.md,
-    backgroundColor: darkColors.surfaceVariant,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: darkColors.border,
-  },
-  cancelText: {
-    ...typography.labelLarge,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-  },
-  confirmBtn: {
-    flex: 1,
-    paddingVertical: spacing[3],
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: darkColors.border,
-    ...shadow.md,
-  },
-  fullWidthBtn: {
-    flex: 1,
-    width: '100%',
-  },
-  disabledBtn: {
-    opacity: 0.6,
-  },
-  confirmText: {
-    ...typography.labelLarge,
-    fontWeight: fontWeight.bold,
-  },
+  actions: { flexDirection: 'row', gap: spacing[3], marginTop: spacing[6] },
+  action: { flex: 1, paddingHorizontal: spacing[3] },
 });

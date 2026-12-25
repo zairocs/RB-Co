@@ -1,29 +1,45 @@
-// OfflineLedger — User List Screen (Full Implementation)
+// OfflineLedger — User List Screen: every client, searchable
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  View,
-  Text,
-  FlatList,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  StatusBar,
-  ListRenderItem,
   ActivityIndicator,
+  Alert,
+  BackHandler,
+  FlatList,
+  Image,
+  ListRenderItem,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { UserCard } from '../components/UserCard';
+import { CustomModal } from '../components/CustomModal';
+import { GenericNotesModal } from '../components/GenericNotesModal';
+import {
+  Appear,
+  EmptyState,
+  Fab,
+  Icon,
+  IconButton,
+  Tap,
+} from '../components/ui';
 import { User } from '../db/models/User';
 import { usersCollection } from '../db';
 import { darkColors } from '../theme/colors';
 import { typography, fontWeight } from '../theme/typography';
-import { spacing, radius, shadow } from '../theme/spacing';
+import { spacing, radius, tabBarClearance } from '../theme/spacing';
+import { deletePrivateFile } from '../utils/fileStorage';
+import { haptic } from '../utils/haptics';
 import { UserStackParamList } from '../navigation/UserStackNavigator';
-import { GenericNotesModal } from '../components/GenericNotesModal';
 
 type NavProp = StackNavigationProp<UserStackParamList, 'UserList'>;
+
+const FAB_SIZE = 60;
+const NONE: ReadonlySet<string> = new Set();
+const keyExtractor = (item: User) => item.id;
 
 export function UserListScreen() {
   const navigation = useNavigation<NavProp>();
@@ -32,12 +48,21 @@ export function UserListScreen() {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [notesModalOpen, setNotesModalOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(NONE);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
-  // Subscribe to the users collection — re-renders automatically on any DB change
+  // Watch the displayed columns too, so edits to a client show up in the list
   useEffect(() => {
     const subscription = usersCollection
       .query()
-      .observe()
+      .observeWithColumns([
+        'name',
+        'phone',
+        'cnic',
+        'avatar_path',
+        'total_balance',
+      ])
       .subscribe(users => {
         setAllUsers(users);
         setLoading(false);
@@ -45,140 +70,249 @@ export function UserListScreen() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Client-side filter by name or phone
+  // Client-side filter by name, phone or CNIC
+  const search = query.trim().toLowerCase();
   const filteredUsers = useMemo(() => {
-    if (!query.trim()) return allUsers;
-    const q = query.toLowerCase();
+    if (!search) return allUsers;
     return allUsers.filter(
       u =>
-        u.name?.toLowerCase().includes(q) ||
-        u.phone?.toLowerCase().includes(q) ||
-        u.cnic?.toLowerCase().includes(q),
+        u.name?.toLowerCase().includes(search) ||
+        u.phone?.toLowerCase().includes(search) ||
+        u.cnic?.toLowerCase().includes(search),
     );
-  }, [allUsers, query]);
+  }, [allUsers, search]);
+
+  // ── Selection ───────────────────────────────────────────────────────────
+  const selectedUsers = allUsers.filter(u => selectedIds.has(u.id));
+  const selecting = selectedUsers.length > 0;
+  const clearSelection = useCallback(() => setSelectedIds(NONE), []);
+
+  const toggleSelected = useCallback((user: User) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (!next.delete(user.id)) next.add(user.id);
+      return next;
+    });
+  }, []);
+
+  const handleLongPress = useCallback(
+    (user: User) => {
+      haptic('press');
+      toggleSelected(user);
+    },
+    [toggleSelected],
+  );
+
+  // Back leaves selection instead of the app
+  useFocusEffect(
+    useCallback(() => {
+      if (!selecting) return;
+      const subscription = BackHandler.addEventListener(
+        'hardwareBackPress',
+        () => {
+          clearSelection();
+          return true;
+        },
+      );
+      return () => subscription.remove();
+    }, [selecting, clearSelection]),
+  );
+  // Leaving the screen ends the selection
+  useFocusEffect(useCallback(() => clearSelection, [clearSelection]));
+
+  const handleConfirmDelete = async () => {
+    setDeleting(true);
+    try {
+      for (const user of selectedUsers) {
+        const files = await user.deleteWithRelated();
+        await Promise.all(files.map(deletePrivateFile));
+      }
+      haptic('success');
+      clearSelection();
+    } catch (err) {
+      console.warn('[UserListScreen] Delete clients failed:', err);
+      haptic('error');
+      Alert.alert(
+        'Not everything was deleted',
+        'The clients still in the list were kept. Please try again.',
+      );
+    } finally {
+      setConfirmDelete(false);
+      setDeleting(false);
+    }
+  };
 
   const handleUserPress = useCallback(
     (user: User) => {
-      navigation.navigate('UserDetail', { userId: user.id });
+      if (selecting) toggleSelected(user);
+      else navigation.navigate('UserDetail', { userId: user.id });
     },
+    [navigation, selecting, toggleSelected],
+  );
+
+  const handleAddPress = useCallback(
+    () => navigation.navigate('AddEditUser', {}),
     [navigation],
   );
 
-  const handleAddPress = useCallback(() => {
-    navigation.navigate('AddEditUser', {});
-  }, [navigation]);
-
   const renderItem: ListRenderItem<User> = useCallback(
-    ({ item }) => <UserCard user={item} onPress={handleUserPress} />,
-    [handleUserPress],
-  );
-
-  const keyExtractor = useCallback((item: User) => item.id, []);
-
-  const EmptyState = useCallback(
-    () => (
-      <View style={styles.emptyContainer}>
-        <Text style={styles.emptyIcon}>👷</Text>
-        <Text style={styles.emptyTitle}>No clients added yet</Text>
-        <Text style={styles.emptyHint}>
-          Tap the + button to add your first client record
-        </Text>
-      </View>
+    ({ item }) => (
+      <UserCard
+        user={item}
+        onPress={handleUserPress}
+        onLongPress={handleLongPress}
+        selecting={selecting}
+        selected={selectedIds.has(item.id)}
+      />
     ),
-    [query],
+    [handleUserPress, handleLongPress, selecting, selectedIds],
   );
-
-  const ListHeader = useCallback(
-    () => (
-      <View style={styles.headerContainer}>
-        {/* Screen Title Row */}
-        <View style={styles.titleRow}>
-          <View style={styles.titleArea}>
-            <Text style={styles.screenTitle}>Clients</Text>
-            <Text style={styles.screenSubtitle}>
-              {filteredUsers.length} of {allUsers.length} registered clients
-            </Text>
-          </View>
-
-          {/* Generic Notes Button */}
-          <TouchableOpacity
-            style={styles.notesButton}
-            onPress={() => setNotesModalOpen(true)}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.notesButtonIcon}>📝</Text>
-            <Text style={styles.notesButtonText}>Notes</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Search bar */}
-        <View style={styles.searchBar}>
-          <Text style={styles.searchIcon}>🔍</Text>
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search clients by name, phone, CNIC..."
-            placeholderTextColor={darkColors.textDisabled}
-            value={query}
-            onChangeText={setQuery}
-            returnKeyType="search"
-            clearButtonMode="while-editing"
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          {query.length > 0 && (
-            <TouchableOpacity onPress={() => setQuery('')}>
-              <Text style={styles.clearBtn}>✕</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      </View>
-    ),
-    [query, allUsers.length, filteredUsers.length],
-  );
-
-  const fabBottom = Math.max(insets.bottom, 12) + 108;
 
   if (loading) {
     return (
-      <View style={styles.loadingContainer}>
+      <View style={[styles.screen, styles.centered]}>
         <ActivityIndicator size="large" color={darkColors.primary} />
-        <Text style={styles.loadingText}>Loading Clients...</Text>
       </View>
     );
   }
 
+  const total = allUsers.length;
+  const clientWord = total === 1 ? 'client' : 'clients';
+  const countLabel = search
+    ? `${filteredUsers.length} of ${total} ${clientWord}`
+    : `${total} ${clientWord}`;
+  const clearance = tabBarClearance(insets.bottom);
+
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
+      {/* The header sits outside the list, so typing never rebuilds the search box */}
+      <View style={styles.header}>
+        {selecting ? (
+          <Appear
+            key="selecting"
+            y={-12}
+            style={[styles.brandRow, styles.selectionRow]}
+          >
+            <IconButton
+              icon="close"
+              label="Cancel selection"
+              onPress={clearSelection}
+            />
+            <Text style={styles.brand} accessibilityLiveRegion="polite">
+              {selectedUsers.length} selected
+            </Text>
+            <IconButton
+              icon="trash-outline"
+              label="Delete selected clients"
+              filled
+              feedback={null}
+              onPress={() => setConfirmDelete(true)}
+            />
+          </Appear>
+        ) : (
+          <Appear key="brand" y={-12} style={styles.brandRow}>
+            <Image source={require('../assets/logo.png')} style={styles.logo} />
+            <Text style={styles.brand}>RB Co.</Text>
+            <Tap
+              style={styles.notesButton}
+              onPress={() => setNotesModalOpen(true)}
+              accessibilityLabel="General notes"
+            >
+              <Icon
+                name="create-outline"
+                size={18}
+                color={darkColors.accentText}
+              />
+              <Text style={styles.notesText}>Notes</Text>
+            </Tap>
+          </Appear>
+        )}
+
+        <View style={styles.titleRow}>
+          <Text style={styles.title}>Clients</Text>
+          {total > 0 && <Text style={styles.count}>{countLabel}</Text>}
+        </View>
+
+        <View style={styles.searchBar}>
+          <Icon name="search" size={19} color={darkColors.textSecondary} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Search name, phone or CNIC"
+            placeholderTextColor={darkColors.textSecondary}
+            accessibilityLabel="Search clients"
+            value={query}
+            onChangeText={setQuery}
+            returnKeyType="search"
+            autoCapitalize="none"
+            autoCorrect={false}
+            cursorColor={darkColors.primary}
+            selectionColor={darkColors.textSecondary}
+          />
+          {query.length > 0 && (
+            <IconButton
+              icon="close"
+              label="Clear search"
+              size={32}
+              onPress={() => setQuery('')}
+            />
+          )}
+        </View>
+      </View>
+
       <FlatList
         data={filteredUsers}
         keyExtractor={keyExtractor}
         renderItem={renderItem}
-        ListHeaderComponent={ListHeader}
-        ListEmptyComponent={EmptyState}
+        ListEmptyComponent={
+          search ? (
+            <EmptyState
+              icon="search"
+              title="No matching clients"
+              hint={`Nothing matches “${query.trim()}”. Check the spelling, or search by phone number.`}
+            />
+          ) : (
+            <EmptyState
+              icon="people-outline"
+              title="Add your first client"
+              hint="Keep their contact details, documents, notes and advances in one place."
+            />
+          )
+        }
         contentContainerStyle={[
           styles.listContent,
-          filteredUsers.length === 0 && styles.listContentEmpty,
+          { paddingBottom: clearance + FAB_SIZE + spacing[4] },
         ]}
-        ItemSeparatorComponent={() => <View style={{ height: 2 }} />}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        extraData={selectedIds}
         initialNumToRender={15}
         maxToRenderPerBatch={20}
         windowSize={10}
-        removeClippedSubviews
       />
 
-      {/* Floating Action Button */}
-      <TouchableOpacity
-        style={[styles.fab, { bottom: fabBottom }]}
-        onPress={handleAddPress}
-        activeOpacity={0.85}
-      >
-        <Text style={styles.fabIcon}>+</Text>
-      </TouchableOpacity>
+      {!selecting && (
+        <Fab label="Add client" onPress={handleAddPress} bottom={clearance} />
+      )}
 
-      {/* Generic Notes Modal */}
+      <CustomModal
+        visible={confirmDelete}
+        title={
+          selectedUsers.length === 1
+            ? `Delete ${selectedUsers[0].name}?`
+            : `Delete ${selectedUsers.length} clients?`
+        }
+        variant="danger"
+        message={`${
+          selectedUsers.length > 1
+            ? `${selectedUsers.map(u => u.name).join(', ')}. `
+            : ''
+        }Their documents, notes, advances and balance will be deleted too. This can't be undone.`}
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setConfirmDelete(false)}
+      />
+
       <GenericNotesModal
         visible={notesModalOpen}
         onClose={() => setNotesModalOpen(false)}
@@ -188,146 +322,66 @@ export function UserListScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: darkColors.background,
-  },
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: darkColors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing[3],
-  },
-  loadingText: {
-    ...typography.bodyMedium,
-    color: darkColors.textSecondary,
-  },
-  listContent: {
-    paddingBottom: 100, // room for FAB
-    paddingTop: spacing[2],
-  },
-  listContentEmpty: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  headerContainer: {
-    paddingHorizontal: spacing[4],
-    paddingTop: spacing[2],
+  screen: { flex: 1, backgroundColor: darkColors.background },
+  centered: { alignItems: 'center', justifyContent: 'center' },
+  header: {
+    paddingHorizontal: spacing[5],
+    paddingTop: spacing[3],
     paddingBottom: spacing[3],
-    gap: spacing[3],
   },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  titleArea: {
-    gap: 2,
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[3] },
+  // Same height as the brand row, so the list doesn't jump
+  selectionRow: { height: 40, marginLeft: -spacing[2] },
+  logo: { width: 36, height: 36, borderRadius: 18 },
+  brand: {
+    ...typography.bodyLarge,
     flex: 1,
+    fontWeight: fontWeight.semibold,
+    color: darkColors.textPrimary,
   },
   notesButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing[2],
-    backgroundColor: darkColors.surfaceVariant,
-    paddingHorizontal: spacing[3] + 2,
-    paddingVertical: spacing[2],
+    minHeight: 40,
+    paddingHorizontal: spacing[4],
     borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: darkColors.border,
+    backgroundColor: darkColors.surface,
   },
-  notesButtonIcon: {
-    fontSize: 16,
-  },
-  notesButtonText: {
+  notesText: {
     ...typography.labelMedium,
+    fontWeight: fontWeight.semibold,
     color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
   },
-  screenTitle: {
-    ...typography.h1,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-    letterSpacing: 0.5,
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginTop: spacing[5],
+    marginBottom: spacing[4],
   },
-  screenSubtitle: {
-    ...typography.bodySmall,
+  title: { ...typography.displaySmall, color: darkColors.textPrimary },
+  count: {
+    ...typography.bodyMedium,
     color: darkColors.textSecondary,
+    fontVariant: ['tabular-nums'],
   },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: spacing[3],
+    height: 50,
+    paddingLeft: spacing[4],
+    paddingRight: spacing[2],
+    borderRadius: radius.md,
     backgroundColor: darkColors.surface,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: darkColors.border,
-    paddingHorizontal: spacing[4],
-    paddingVertical: spacing[2] + 2,
-    gap: spacing[2],
-  },
-  searchIcon: {
-    fontSize: 16,
   },
   searchInput: {
+    ...typography.bodyMedium,
     flex: 1,
-    ...typography.bodyMedium,
-    color: darkColors.textPrimary,
+    height: '100%',
     padding: 0,
-    margin: 0,
-  },
-  clearBtn: {
-    fontSize: 14,
-    color: darkColors.textDisabled,
-    paddingHorizontal: spacing[1],
-  },
-  countLabel: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-    textAlign: 'right',
-    paddingRight: spacing[1],
-  },
-  emptyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing[8],
-    gap: spacing[3],
-  },
-  emptyIcon: {
-    fontSize: 64,
-  },
-  emptyTitle: {
-    ...typography.h3,
     color: darkColors.textPrimary,
-    textAlign: 'center',
   },
-  emptyHint: {
-    ...typography.bodyMedium,
-    color: darkColors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 22,
-  },
-  fab: {
-    position: 'absolute',
-    bottom: spacing[6],
-    right: spacing[5],
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: darkColors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadow.lg,
-    // Gold glow effect
-    shadowColor: darkColors.primary,
-    shadowOpacity: 0.45,
-    shadowRadius: 14,
-    elevation: 10,
-  },
-  fabIcon: {
-    fontSize: 30,
-    color: darkColors.textOnPrimary,
-    lineHeight: 34,
-    fontWeight: fontWeight.bold,
-  },
+  listContent: { flexGrow: 1 },
 });

@@ -1,571 +1,207 @@
 // OfflineLedger — Receipts Screen
-// Create, view, and share/export client transaction receipts
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View,
-  Text,
-  FlatList,
-  TouchableOpacity,
-  StyleSheet,
-  Modal,
-  TextInput,
-  Alert,
-  Share,
-  Platform,
-} from 'react-native';
+// Read-only record of payments: tap one to view or share its receipt.
+// Payments themselves are recorded and deleted in the Balance tab.
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
 import { Q } from '@nozbe/watermelondb';
-import { usersCollection, advancesCollection } from '../db';
-import { User } from '../db/models/User';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { advancesCollection } from '../db';
 import { AdvanceEntry } from '../db/models/AdvanceEntry';
+import { Appear, Button, EmptyState, Icon, Sheet, Tap } from '../components/ui';
+import { Receipt, ReceiptPaper } from '../components/ReceiptPaper';
+import { useClient } from '../hooks/useClient';
 import { darkColors } from '../theme/colors';
 import { typography, fontWeight } from '../theme/typography';
-import { spacing, radius } from '../theme/spacing';
-import { formatDate, formatCurrency } from '../utils/formatters';
+import { radius, spacing } from '../theme/spacing';
+import { formatDate, formatCurrency, receiptNumber } from '../utils/formatters';
+import { haptic } from '../utils/haptics';
+import { overLimitAmounts } from '../utils/overLimit';
+import { shareReceiptImage } from '../utils/shareReceipt';
 
 interface ReceiptsScreenProps {
   userId: string;
 }
 
-interface Receipt {
-  id: string;
-  receiptNumber: string;
-  date: number;
-  amount: number;
-  description: string;
-  clientName: string;
-  clientPhone: string;
-  totalBalance: number;
-  remainingBalance: number;
-}
+const keyExtractor = (item: AdvanceEntry) => item.id;
 
 export function ReceiptsScreen({ userId }: ReceiptsScreenProps) {
-  const [user, setUser] = useState<User | null>(null);
+  const insets = useSafeAreaInsets();
+  const { user } = useClient(userId);
   const [advances, setAdvances] = useState<AdvanceEntry[]>([]);
-  const [selectedReceipt, setSelectedReceipt] = useState<Receipt | null>(null);
-  const [modalVisible, setModalVisible] = useState(false);
-
-  // Custom receipt creation form state
-  const [isCustomModalVisible, setCustomModalVisible] = useState(false);
-  const [customAmount, setCustomAmount] = useState('');
-  const [customDesc, setCustomDesc] = useState('');
+  // Nothing is drawn until the records are in, so a wrong figure never flashes up
+  const [loaded, setLoaded] = useState(false);
+  // Kept while the sheet fades out, so it never flashes empty
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const paperRef = useRef<View>(null);
 
   useEffect(() => {
-    let subUser: any;
-    let subAdv: any;
-
-    usersCollection.findAndObserve(userId).subscribe(u => {
-      setUser(u);
-    });
-
-    advancesCollection
+    const subscription = advancesCollection
       .query(Q.where('user_id', userId), Q.sortBy('created_at', Q.desc))
       .observe()
-      .subscribe(entries => {
-        setAdvances(entries);
+      .subscribe(rows => {
+        setAdvances(rows);
+        setLoaded(true);
       });
-
-    return () => {
-      subUser?.unsubscribe?.();
-      subAdv?.unsubscribe?.();
-    };
+    return () => subscription.unsubscribe();
   }, [userId]);
 
-  const totalAdvance = advances.reduce((sum, item) => sum + item.amount, 0);
+  const overBy = useMemo(
+    () => overLimitAmounts(advances, user?.totalBalance ?? 0),
+    [advances, user?.totalBalance],
+  );
 
-  const generateReceiptFromAdvance = (item: AdvanceEntry, index: number): Receipt => {
-    const totalBal = user?.totalBalance || 0;
-    // Calculate running advance up to this item's point in time
-    const receiptNum = `REC-${item.createdAt.toString().slice(-6)}`;
-    return {
-      id: item.id,
-      receiptNumber: receiptNum,
-      date: item.createdAt,
-      amount: item.amount,
-      description: item.description || 'Payment / Advance',
+  const openReceipt = (entry: AdvanceEntry) => {
+    setReceipt({
+      date: entry.createdAt,
+      amount: entry.amount,
+      receiptNumber: receiptNumber(entry.createdAt),
       clientName: user?.name || 'Client',
       clientPhone: user?.phone || '',
-      totalBalance: totalBal,
-      remainingBalance: totalBal - totalAdvance,
-    };
+    });
+    setReceiptOpen(true);
   };
 
-  const handleOpenReceipt = (item: AdvanceEntry, index: number) => {
-    const receipt = generateReceiptFromAdvance(item, index);
-    setSelectedReceipt(receipt);
-    setModalVisible(true);
-  };
-
-  const handleCreateCustomReceipt = () => {
-    const amt = parseFloat(customAmount);
-    if (!amt || amt <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a valid receipt amount.');
-      return;
-    }
-    const totalBal = user?.totalBalance || 0;
-    const newReceipt: Receipt = {
-      id: `custom-${Date.now()}`,
-      receiptNumber: `REC-${Date.now().toString().slice(-6)}`,
-      date: Date.now(),
-      amount: amt,
-      description: customDesc.trim() || 'Payment Receipt',
-      clientName: user?.name || 'Client',
-      clientPhone: user?.phone || '',
-      totalBalance: totalBal,
-      remainingBalance: totalBal - (totalAdvance + amt),
-    };
-
-    setCustomModalVisible(false);
-    setCustomAmount('');
-    setCustomDesc('');
-    setSelectedReceipt(newReceipt);
-    setModalVisible(true);
-  };
-
-  const handleShareReceipt = async () => {
-    if (!selectedReceipt) return;
-    const text = `
---------------------------------
-        R B CO RECEIPT         
---------------------------------
-Receipt No: ${selectedReceipt.receiptNumber}
-Date: ${formatDate(selectedReceipt.date)}
-Client Name: ${selectedReceipt.clientName}
-Phone: ${selectedReceipt.clientPhone}
-
-Description: ${selectedReceipt.description}
-Amount Paid: PKR ${formatCurrency(selectedReceipt.amount)}
-
-Total Agreed: PKR ${formatCurrency(selectedReceipt.totalBalance)}
-Remaining: PKR ${formatCurrency(selectedReceipt.remainingBalance)}
---------------------------------
-Thank you for doing business with R B CO!
-    `.trim();
-
+  const handleShare = async () => {
+    if (!receipt) return;
+    setSharing(true);
     try {
-      await Share.share({
-        message: text,
-        title: `Receipt ${selectedReceipt.receiptNumber}`,
-      });
+      await shareReceiptImage(paperRef, receipt.receiptNumber);
     } catch (err: any) {
-      Alert.alert('Share Error', err?.message);
+      haptic('error');
+      Alert.alert('Receipt not shared', err?.message ?? 'Please try again.');
+    } finally {
+      setSharing(false);
     }
   };
 
   return (
-    <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <Text style={styles.title}>Transaction Receipts</Text>
-        <TouchableOpacity
-          style={styles.createBtn}
-          onPress={() => setCustomModalVisible(true)}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.createBtnText}>+ New Receipt</Text>
-        </TouchableOpacity>
-      </View>
-
-      {advances.length === 0 ? (
-        <View style={styles.emptyState}>
-          <Text style={styles.emptyIcon}>🧾</Text>
-          <Text style={styles.emptyTitle}>No Receipts Yet</Text>
-          <Text style={styles.emptySubtitle}>
-            Receipts are automatically generated when payments or advances are added, or tap "+ New Receipt" to issue one directly.
-          </Text>
-        </View>
-      ) : (
-        <FlatList
-          data={advances}
-          keyExtractor={item => item.id}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item, index }) => (
-            <TouchableOpacity
-              style={styles.receiptCard}
-              onPress={() => handleOpenReceipt(item, index)}
-              activeOpacity={0.7}
-            >
-              <View style={styles.cardHeader}>
-                <Text style={styles.receiptNum}>
-                  REC-{item.createdAt.toString().slice(-6)}
-                </Text>
-                <Text style={styles.receiptDate}>{formatDate(item.createdAt)}</Text>
-              </View>
-              <View style={styles.cardBody}>
-                <Text style={styles.cardDesc} numberOfLines={1}>
-                  {item.description || 'Payment / Advance Entry'}
-                </Text>
-                <Text style={styles.cardAmount}>
-                  PKR {formatCurrency(item.amount)}
-                </Text>
-              </View>
-              <View style={styles.cardFooter}>
-                <Text style={styles.viewReceiptLink}>Tap to view & share ➔</Text>
-              </View>
-            </TouchableOpacity>
-          )}
-        />
-      )}
-
-      {/* ── View / Share Receipt Modal ───────────────────────────────── */}
-      <Modal
-        visible={modalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.receiptPaper}>
-            <Text style={styles.companyName}>R B CO</Text>
-            <Text style={styles.receiptHeaderTag}>PAYMENT RECEIPT</Text>
-
-            <View style={styles.divider} />
-
-            {selectedReceipt && (
-              <>
-                <View style={styles.receiptRow}>
-                  <Text style={styles.rowLabel}>Receipt #:</Text>
-                  <Text style={styles.rowValue}>{selectedReceipt.receiptNumber}</Text>
+    <View style={styles.screen}>
+      {loaded && user && (
+        <Appear style={styles.screen}>
+          <FlatList
+            data={advances}
+            keyExtractor={keyExtractor}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: insets.bottom + spacing[6] },
+            ]}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={
+              <EmptyState
+                icon="receipt-outline"
+                title="No receipts yet"
+                hint="Payments you record in the Balance tab show up here, ready to view or share."
+              />
+            }
+            extraData={overBy}
+            renderItem={({ item }) => (
+              <Tap
+                style={styles.row}
+                scaleTo={0.98}
+                feedback="selection"
+                onPress={() => openReceipt(item)}
+              >
+                <View style={styles.tile}>
+                  <Icon
+                    name="receipt-outline"
+                    size={19}
+                    color={darkColors.accentText}
+                  />
                 </View>
-                <View style={styles.receiptRow}>
-                  <Text style={styles.rowLabel}>Date:</Text>
-                  <Text style={styles.rowValue}>{formatDate(selectedReceipt.date)}</Text>
-                </View>
-                <View style={styles.receiptRow}>
-                  <Text style={styles.rowLabel}>Client:</Text>
-                  <Text style={styles.rowValue}>{selectedReceipt.clientName}</Text>
-                </View>
-                {!!selectedReceipt.clientPhone && (
-                  <View style={styles.receiptRow}>
-                    <Text style={styles.rowLabel}>Phone:</Text>
-                    <Text style={styles.rowValue}>{selectedReceipt.clientPhone}</Text>
-                  </View>
-                )}
-
-                <View style={[styles.divider, { marginVertical: spacing[3] }]} />
-
-                <Text style={styles.rowLabel}>Description:</Text>
-                <Text style={styles.descBox}>{selectedReceipt.description}</Text>
-
-                <View style={styles.amountBox}>
-                  <Text style={styles.amountBoxLabel}>Amount Paid</Text>
-                  <Text style={styles.amountBoxValue}>
-                    PKR {formatCurrency(selectedReceipt.amount)}
+                <View style={styles.rowMain}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>
+                    {item.description || 'Advance payment'}
+                  </Text>
+                  <Text style={styles.rowMeta}>
+                    {receiptNumber(item.createdAt)},{' '}
+                    {formatDate(item.createdAt)}
                   </Text>
                 </View>
-
-                <View style={styles.balanceSummary}>
-                  <View style={styles.receiptRow}>
-                    <Text style={styles.rowLabel}>Total Agreed Balance:</Text>
-                    <Text style={styles.rowValue}>
-                      PKR {formatCurrency(selectedReceipt.totalBalance)}
-                    </Text>
-                  </View>
-                  <View style={styles.receiptRow}>
-                    <Text style={styles.rowLabel}>Remaining Balance:</Text>
-                    <Text style={[styles.rowValue, { color: darkColors.error }]}>
-                      PKR {formatCurrency(selectedReceipt.remainingBalance)}
-                    </Text>
-                  </View>
+                <View style={styles.rowEnd}>
+                  <Text style={styles.rowAmount} numberOfLines={1}>
+                    {formatCurrency(item.amount)}
+                  </Text>
+                  <PaymentBadge over={overBy.has(item.id)} />
                 </View>
-              </>
+              </Tap>
             )}
+          />
+        </Appear>
+      )}
 
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={styles.closeBtn}
-                onPress={() => setModalVisible(false)}
-              >
-                <Text style={styles.closeBtnText}>Close</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.shareBtn}
-                onPress={handleShareReceipt}
-              >
-                <Text style={styles.shareBtnText}>Share Receipt 📤</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* ── Custom Receipt Modal ───────────────────────────────────── */}
-      <Modal
-        visible={isCustomModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCustomModalVisible(false)}
+      {/* ── View / share a receipt ─────────────────────────────────────── */}
+      <Sheet
+        visible={receiptOpen}
+        onClose={() => setReceiptOpen(false)}
+        title="Receipt"
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.customModalContainer}>
-            <Text style={styles.customModalTitle}>Create Instant Receipt</Text>
+        {receipt && <ReceiptPaper ref={paperRef} receipt={receipt} />}
+        <Button
+          label="Share receipt"
+          icon="share-social-outline"
+          onPress={handleShare}
+          loading={sharing}
+        />
+      </Sheet>
+    </View>
+  );
+}
 
-            <Text style={styles.fieldLabel}>Amount (PKR) *</Text>
-            <TextInput
-              style={styles.input}
-              value={customAmount}
-              onChangeText={setCustomAmount}
-              placeholder="e.g. 5000"
-              placeholderTextColor={darkColors.textDisabled}
-              keyboardType="numeric"
-            />
-
-            <Text style={styles.fieldLabel}>Description / Notes</Text>
-            <TextInput
-              style={styles.input}
-              value={customDesc}
-              onChangeText={setCustomDesc}
-              placeholder='e.g. "Cash payment received"'
-              placeholderTextColor={darkColors.textDisabled}
-            />
-
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={styles.closeBtn}
-                onPress={() => setCustomModalVisible(false)}
-              >
-                <Text style={styles.closeBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.shareBtn}
-                onPress={handleCreateCustomReceipt}
-              >
-                <Text style={styles.shareBtnText}>Generate</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+function PaymentBadge({ over }: { over: boolean }) {
+  const color = over ? darkColors.over : darkColors.paid;
+  return (
+    <View style={[styles.badge, over && styles.badgeOver]}>
+      <Icon name={over ? 'trending-up' : 'checkmark'} size={13} color={color} />
+      <Text style={[styles.badgeText, { color }]}>
+        {over ? 'Over total' : 'Paid'}
+      </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: darkColors.background,
-    padding: spacing[4],
-  },
-  headerRow: {
+  screen: { flex: 1, backgroundColor: darkColors.background },
+  listContent: { flexGrow: 1, paddingTop: spacing[4] },
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing[4],
-  },
-  title: {
-    ...typography.h3,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-  },
-  createBtn: {
-    backgroundColor: darkColors.primaryContainer,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: darkColors.primary,
-  },
-  createBtnText: {
-    ...typography.labelSmall,
-    color: darkColors.primary,
-    fontWeight: fontWeight.bold,
-  },
-  listContent: {
-    paddingBottom: spacing[6],
     gap: spacing[3],
-  },
-  receiptCard: {
-    backgroundColor: darkColors.surface,
-    borderRadius: radius.md,
-    padding: spacing[4],
-    borderWidth: 1,
-    borderColor: darkColors.cardBorder,
-    gap: spacing[2],
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  receiptNum: {
-    ...typography.labelMedium,
-    color: darkColors.primary,
-    fontWeight: fontWeight.bold,
-  },
-  receiptDate: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-  },
-  cardBody: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  cardDesc: {
-    ...typography.bodyMedium,
-    color: darkColors.textPrimary,
-    flex: 1,
-    marginRight: spacing[2],
-  },
-  cardAmount: {
-    ...typography.h3,
-    color: darkColors.secondary,
-    fontWeight: fontWeight.bold,
-  },
-  cardFooter: {
-    alignItems: 'flex-end',
-    marginTop: spacing[1],
-  },
-  viewReceiptLink: {
-    ...typography.labelSmall,
-    color: darkColors.primary,
-  },
-  emptyState: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing[6],
-    gap: spacing[2],
-  },
-  emptyIcon: { fontSize: 48 },
-  emptyTitle: {
-    ...typography.h3,
-    color: darkColors.textPrimary,
-  },
-  emptySubtitle: {
-    ...typography.bodySmall,
-    color: darkColors.textDisabled,
-    textAlign: 'center',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing[4],
-  },
-  receiptPaper: {
-    width: '100%',
-    backgroundColor: darkColors.surface,
-    borderRadius: radius.lg,
-    padding: spacing[5],
-    borderWidth: 1,
-    borderColor: darkColors.border,
-  },
-  companyName: {
-    ...typography.h2,
-    color: darkColors.primary,
-    fontWeight: fontWeight.bold,
-    textAlign: 'center',
-  },
-  receiptHeaderTag: {
-    ...typography.labelSmall,
-    color: darkColors.textSecondary,
-    textAlign: 'center',
-    letterSpacing: 2,
-    marginTop: 2,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: darkColors.border,
-    marginVertical: spacing[4],
-  },
-  receiptRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    marginHorizontal: spacing[4],
     marginBottom: spacing[2],
-  },
-  rowLabel: {
-    ...typography.bodySmall,
-    color: darkColors.textSecondary,
-  },
-  rowValue: {
-    ...typography.bodySmall,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-  },
-  descBox: {
-    ...typography.bodyMedium,
-    color: darkColors.textPrimary,
-    backgroundColor: darkColors.surfaceVariant,
     padding: spacing[3],
-    borderRadius: radius.sm,
-    marginTop: spacing[1],
-    marginBottom: spacing[3],
-  },
-  amountBox: {
-    backgroundColor: darkColors.primaryContainer,
-    borderRadius: radius.md,
-    padding: spacing[4],
-    alignItems: 'center',
-    marginVertical: spacing[3],
-    borderWidth: 1,
-    borderColor: darkColors.primary,
-  },
-  amountBoxLabel: {
-    ...typography.labelSmall,
-    color: darkColors.textSecondary,
-  },
-  amountBoxValue: {
-    ...typography.h2,
-    color: darkColors.primary,
-    fontWeight: fontWeight.bold,
-  },
-  balanceSummary: {
-    gap: 4,
-    marginTop: spacing[2],
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing[3],
-    marginTop: spacing[5],
-  },
-  closeBtn: {
-    flex: 1,
-    paddingVertical: spacing[3],
-    alignItems: 'center',
-    borderRadius: radius.md,
-    backgroundColor: darkColors.surfaceVariant,
-  },
-  closeBtnText: {
-    ...typography.labelMedium,
-    color: darkColors.textPrimary,
-  },
-  shareBtn: {
-    flex: 1,
-    paddingVertical: spacing[3],
-    alignItems: 'center',
-    borderRadius: radius.md,
-    backgroundColor: darkColors.primary,
-  },
-  shareBtnText: {
-    ...typography.labelMedium,
-    color: darkColors.textOnPrimary,
-    fontWeight: fontWeight.bold,
-  },
-  customModalContainer: {
-    width: '100%',
+    borderRadius: radius.md + 2,
     backgroundColor: darkColors.surface,
-    borderRadius: radius.lg,
-    padding: spacing[5],
-    gap: spacing[3],
   },
-  customModalTitle: {
-    ...typography.h3,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-  },
-  fieldLabel: {
-    ...typography.labelSmall,
-    color: darkColors.textSecondary,
-  },
-  input: {
-    backgroundColor: darkColors.background,
+  tile: {
+    width: 38,
+    height: 38,
     borderRadius: radius.md,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3],
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: darkColors.accentTint,
+  },
+  rowMain: { flex: 1, gap: 2 },
+  rowTitle: { ...typography.bodyMedium, color: darkColors.textPrimary },
+  rowMeta: { ...typography.bodySmall, color: darkColors.textSecondary },
+  rowEnd: { alignItems: 'flex-end', gap: spacing[1] },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingLeft: 6,
+    paddingRight: spacing[2],
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+    backgroundColor: darkColors.paidTint,
+  },
+  badgeOver: { backgroundColor: darkColors.overTint },
+  badgeText: { ...typography.labelMedium, fontWeight: fontWeight.semibold },
+  rowAmount: {
+    ...typography.bodyLarge,
+    fontWeight: fontWeight.semibold,
+    fontVariant: ['tabular-nums'],
     color: darkColors.textPrimary,
-    borderWidth: 1,
-    borderColor: darkColors.border,
   },
 });

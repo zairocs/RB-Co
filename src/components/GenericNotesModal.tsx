@@ -1,100 +1,102 @@
-// OfflineLedger — Generic Notes Modal
-// Generic notepad modal allowing users to create, view, edit, and delete multiple global notes.
-
+// OfflineLedger — General notes: a full-screen notepad that isn't tied to any client
 import React, { useEffect, useState, useCallback } from 'react';
 import {
-  View,
-  Text,
-  Modal,
-  FlatList,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
   ActivityIndicator,
-  Alert,
+  Animated,
+  FlatList,
   KeyboardAvoidingView,
-  Platform,
   ListRenderItem,
+  Modal,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Q } from '@nozbe/watermelondb';
 import { Note } from '../db/models/Note';
 import { database, notesCollection } from '../db';
 import { CustomModal } from './CustomModal';
+import { Appear, Button, EmptyState, Fab, IconButton, Tap } from './ui';
 import { darkColors } from '../theme/colors';
 import { typography, fontWeight } from '../theme/typography';
+import { motion, usePresence } from '../theme/motion';
 import { spacing, radius } from '../theme/spacing';
 import { formatDateTimeDay } from '../utils/formatters';
+import { haptic } from '../utils/haptics';
 
 interface GenericNotesModalProps {
   visible: boolean;
   onClose: () => void;
 }
 
-export function GenericNotesModal({ visible, onClose }: GenericNotesModalProps) {
+const keyExtractor = (item: Note) => item.id;
+
+export function GenericNotesModal({
+  visible,
+  onClose,
+}: GenericNotesModalProps) {
   const insets = useSafeAreaInsets();
+  const { mounted, progress } = usePresence(visible);
   const [notes, setNotes] = useState<Note[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Editor mode state
   const [isEditing, setIsEditing] = useState(false);
   const [selectedNote, setSelectedNote] = useState<Note | null>(null);
-  const [editContent, setEditContent] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
+  const [content, setContent] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
-  // Subscribe to generic notes (user_id = 'generic')
+  const [deleteTarget, setDeleteTarget] = useState<Note | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [discardVisible, setDiscardVisible] = useState(false);
+
   useEffect(() => {
     if (!visible) return;
-
     setLoading(true);
     const subscription = notesCollection
-      .query(Q.where('user_id', 'generic'))
-      .observe()
+      .query(Q.where('user_id', 'generic'), Q.sortBy('updated_at', Q.desc))
+      .observeWithColumns(['content', 'updated_at'])
       .subscribe(rows => {
-        // Sort newest updated first
-        const sorted = [...rows].sort((a, b) => {
-          const tA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
-          const tB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
-          return tB - tA;
-        });
-        setNotes(sorted);
+        setNotes(rows);
         setLoading(false);
       });
-
     return () => subscription.unsubscribe();
   }, [visible]);
 
-  // Open editor to create a new note
-  const handleOpenCreate = useCallback(() => {
-    setSelectedNote(null);
-    setEditContent('');
-    setIsEditing(true);
-  }, []);
-
-  // Open editor to edit an existing note
-  const handleOpenEdit = useCallback((note: Note) => {
+  const openEditor = useCallback((note: Note | null) => {
     setSelectedNote(note);
-    setEditContent(note.content ?? '');
+    setContent(note?.content ?? '');
+    setSaveFailed(false);
     setIsEditing(true);
   }, []);
 
-  // Save (create or update) note
-  const handleSaveNote = useCallback(async () => {
-    const trimmed = editContent.trim();
-    if (!trimmed) {
-      Alert.alert('Empty Note', 'Please enter some text for your note.');
-      return;
-    }
+  const closeEditor = useCallback(() => {
+    setDiscardVisible(false);
+    setIsEditing(false);
+    setSelectedNote(null);
+    setContent('');
+  }, []);
 
-    setIsSaving(true);
+  const trimmed = content.trim();
+  const changed = trimmed !== (selectedNote?.content ?? '').trim();
+
+  const handleBack = () => {
+    if (saving) return;
+    if (!isEditing) onClose();
+    else if (changed) setDiscardVisible(true);
+    else closeEditor();
+  };
+
+  const handleSave = useCallback(async () => {
+    setSaving(true);
+    setSaveFailed(false);
     try {
       if (selectedNote) {
-        // Update existing
-        await database.write(async () => {
-          await selectedNote.saveContent(trimmed);
-        });
+        // saveContent opens its own write. Wrapping it in database.write() deadlocks
+        // the queue, and nothing in the app can save again until it restarts.
+        await selectedNote.saveContent(trimmed);
       } else {
-        // Create new
         await database.write(async () => {
           await notesCollection.create(r => {
             r.userId = 'generic';
@@ -102,408 +104,246 @@ export function GenericNotesModal({ visible, onClose }: GenericNotesModalProps) 
           });
         });
       }
-      setIsEditing(false);
-      setSelectedNote(null);
-      setEditContent('');
+      haptic('success');
+      closeEditor();
     } catch (err) {
       console.warn('[GenericNotesModal] Save note error:', err);
-      Alert.alert('Error', 'Failed to save note. Please try again.');
+      haptic('error');
+      setSaveFailed(true);
     } finally {
-      setIsSaving(false);
+      setSaving(false);
     }
-  }, [editContent, selectedNote]);
+  }, [trimmed, selectedNote, closeEditor]);
 
-  // Delete modal state
-  const [deleteTargetNote, setDeleteTargetNote] = useState<Note | null>(null);
-  const [isDeletingNote, setIsDeletingNote]     = useState(false);
-
-  // Delete a note trigger
-  const handleDeleteNote = useCallback((note: Note) => {
-    setDeleteTargetNote(note);
-  }, []);
-
-  // Confirm delete note
-  const handleConfirmDeleteNote = useCallback(async () => {
-    if (!deleteTargetNote) return;
-    setIsDeletingNote(true);
+  const handleConfirmDelete = useCallback(async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await database.write(async () => {
-        await deleteTargetNote.destroyPermanently();
-      });
-      setDeleteTargetNote(null);
+      await database.write(() => deleteTarget.destroyPermanently());
+      haptic('success');
+      setDeleteTarget(null);
     } catch (err) {
       console.warn('[GenericNotesModal] Delete note error:', err);
+      haptic('error');
     } finally {
-      setIsDeletingNote(false);
+      setDeleting(false);
     }
-  }, [deleteTargetNote]);
+  }, [deleteTarget]);
 
-  // Back from editor to list
-  const handleBackToList = useCallback(() => {
-    setIsEditing(false);
-    setSelectedNote(null);
-    setEditContent('');
-  }, []);
-
-  // Render item for the notes list
-  const renderNoteItem: ListRenderItem<Note> = useCallback(
-    ({ item }) => {
-      const formattedDate = formatDateTimeDay(item.updatedAt);
-
-      return (
-        <TouchableOpacity
-          style={styles.noteCard}
-          onPress={() => handleOpenEdit(item)}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.noteContent} numberOfLines={4}>
-            {item.content || 'Untitled Note'}
+  const renderItem: ListRenderItem<Note> = useCallback(
+    ({ item }) => (
+      <Tap
+        style={styles.note}
+        scaleTo={0.98}
+        feedback="selection"
+        onPress={() => openEditor(item)}
+        onLongPress={() => setDeleteTarget(item)}
+      >
+        <View style={styles.noteBody}>
+          <Text style={styles.noteText} numberOfLines={4}>
+            {item.content}
           </Text>
-
-          <View style={styles.noteFooter}>
-            <Text style={styles.noteDate}>{formattedDate}</Text>
-
-            <View style={styles.cardActions}>
-              <TouchableOpacity
-                style={styles.actionBtn}
-                onPress={() => handleOpenEdit(item)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Text style={styles.actionIcon}>✏️</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.actionBtn}
-                onPress={() => handleDeleteNote(item)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Text style={styles.actionIcon}>🗑️</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </TouchableOpacity>
-      );
-    },
-    [handleOpenEdit, handleDeleteNote],
+          <Text style={styles.meta}>{formatDateTimeDay(item.updatedAt)}</Text>
+        </View>
+        <IconButton
+          icon="trash-outline"
+          label="Delete note"
+          size={36}
+          color={darkColors.textSecondary}
+          feedback={null}
+          onPress={() => setDeleteTarget(item)}
+        />
+      </Tap>
+    ),
+    [openEditor],
   );
+
+  const bottom = Math.max(insets.bottom, 12) + spacing[3];
 
   return (
     <Modal
-      visible={visible}
-      animationType="slide"
-      transparent={false}
-      onRequestClose={() => {
-        if (isEditing) {
-          handleBackToList();
-        } else {
-          onClose();
-        }
-      }}
+      visible={mounted}
+      transparent
+      animationType="none"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={handleBack}
     >
-      <KeyboardAvoidingView
-        style={styles.modalScreen}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      <Animated.View
+        pointerEvents={visible ? 'auto' : 'none'}
+        style={[
+          styles.fill,
+          {
+            opacity: progress,
+            transform: [
+              {
+                translateX: progress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [motion.shift, 0],
+                }),
+              },
+            ],
+          },
+        ]}
       >
-        {/* Header Bar */}
-        <View style={[styles.headerBar, { paddingTop: Math.max(insets.top, spacing[4]) + spacing[2] }]}>
-          {isEditing ? (
-            <TouchableOpacity onPress={handleBackToList} style={styles.headerBtn}>
-              <Text style={styles.backBtnText}>← Back</Text>
-            </TouchableOpacity>
-          ) : (
-            <Text style={styles.headerTitle}>📝 General Notes</Text>
-          )}
-
-          {isEditing ? (
-            <TouchableOpacity
-              onPress={handleSaveNote}
-              style={[styles.saveBtn, isSaving && styles.saveBtnDisabled]}
-              disabled={isSaving}
-            >
-              {isSaving ? (
-                <ActivityIndicator size="small" color={darkColors.textOnPrimary} />
-              ) : (
-                <Text style={styles.saveBtnText}>Save</Text>
-              )}
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.headerRightActions}>
-              <TouchableOpacity
-                onPress={handleOpenCreate}
-                style={styles.plusBtn}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.plusBtnText}>+</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                <Text style={styles.closeBtnText}>✕</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
-
-        {/* Modal Content */}
-        {isEditing ? (
-          /* Note Editor View */
-          <View style={styles.editorContainer}>
-            <TextInput
-              style={styles.editorInput}
-              value={editContent}
-              onChangeText={setEditContent}
-              placeholder="Type your note here..."
-              placeholderTextColor={darkColors.textDisabled}
-              multiline
-              textAlignVertical="top"
-              autoFocus
-              selectionColor={darkColors.primary}
+        <KeyboardAvoidingView
+          style={[styles.screen, { paddingTop: insets.top }]}
+          behavior="padding"
+        >
+          <View style={styles.header}>
+            <IconButton
+              icon={isEditing ? 'arrow-back' : 'close'}
+              label={isEditing ? 'Back to notes' : 'Close notes'}
+              onPress={handleBack}
             />
-            <View style={styles.editorFooter}>
-              <Text style={styles.charCountText}>
-                {editContent.length.toLocaleString()} characters
-              </Text>
-              {selectedNote?.updatedAt && (
-                <Text style={styles.editorDateText}>
-                  Last edited: {formatDateTimeDay(selectedNote.updatedAt)}
+            <Text style={styles.title} numberOfLines={1}>
+              {isEditing
+                ? selectedNote
+                  ? 'Edit note'
+                  : 'New note'
+                : 'General notes'}
+            </Text>
+            {isEditing && (
+              <Button
+                label="Save"
+                onPress={handleSave}
+                loading={saving}
+                disabled={!trimmed || !changed}
+                feedback={null}
+                style={styles.save}
+              />
+            )}
+          </View>
+
+          {isEditing ? (
+            <Appear key="editor" x={motion.shift} style={styles.fill}>
+              <TextInput
+                style={styles.editor}
+                value={content}
+                onChangeText={setContent}
+                placeholder="Write a note"
+                placeholderTextColor={darkColors.textDisabled}
+                accessibilityLabel="Note"
+                multiline
+                textAlignVertical="top"
+                autoFocus
+                cursorColor={darkColors.primary}
+                selectionColor={darkColors.textSecondary}
+              />
+              {(saveFailed || !!selectedNote) && (
+                <Text
+                  style={[
+                    styles.meta,
+                    styles.editorFooter,
+                    { paddingBottom: bottom },
+                  ]}
+                >
+                  {saveFailed
+                    ? 'Not saved. Tap Save to try again.'
+                    : `Edited ${formatDateTimeDay(selectedNote?.updatedAt)}`}
                 </Text>
               )}
+            </Appear>
+          ) : loading ? (
+            <View style={styles.centered}>
+              <ActivityIndicator size="large" color={darkColors.primary} />
             </View>
-          </View>
-        ) : loading ? (
-          /* Loading State */
-          <View style={styles.centered}>
-            <ActivityIndicator size="large" color={darkColors.primary} />
-          </View>
-        ) : notes.length === 0 ? (
-          /* Empty Notes State */
-          <View style={styles.emptyContainer}>
-            <Text style={styles.emptyIcon}>📝</Text>
-            <Text style={styles.emptyTitle}>No General Notes</Text>
-            <Text style={styles.emptySubtitle}>
-              Tap the + button above to add your first note.
-            </Text>
-            <TouchableOpacity
-              style={styles.addFirstBtn}
-              onPress={handleOpenCreate}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.addFirstBtnText}>+ Create Note</Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          /* Notes List View */
-          <FlatList
-            data={notes}
-            renderItem={renderNoteItem}
-            keyExtractor={item => item.id}
-            contentContainerStyle={styles.listContent}
-            showsVerticalScrollIndicator={false}
-          />
-        )}
+          ) : (
+            <Appear key="list" x={-motion.shift} style={styles.fill}>
+              <FlatList
+                data={notes}
+                renderItem={renderItem}
+                keyExtractor={keyExtractor}
+                ListEmptyComponent={
+                  <EmptyState
+                    icon="reader-outline"
+                    title="No general notes yet"
+                    hint="Use these for reminders that don't belong to one client."
+                  />
+                }
+                contentContainerStyle={[
+                  styles.list,
+                  { paddingBottom: bottom + 76 },
+                ]}
+                showsVerticalScrollIndicator={false}
+              />
+              <Fab
+                label="New note"
+                onPress={() => openEditor(null)}
+                bottom={bottom}
+              />
+            </Appear>
+          )}
 
-        {/* Delete Note Custom Modal (Danger: 2 buttons, Cancel gray & Delete Red) */}
-        <CustomModal
-          visible={Boolean(deleteTargetNote)}
-          title="Delete Note"
-          icon="🗑️"
-          variant="danger"
-          message="Are you sure you want to delete this note? This action cannot be undone."
-          confirmText="Delete"
-          cancelText="Cancel"
-          loading={isDeletingNote}
-          onConfirm={handleConfirmDeleteNote}
-          onCancel={() => setDeleteTargetNote(null)}
-        />
-      </KeyboardAvoidingView>
+          <CustomModal
+            visible={!!deleteTarget}
+            title="Delete this note?"
+            variant="danger"
+            message="This can't be undone."
+            loading={deleting}
+            onConfirm={handleConfirmDelete}
+            onCancel={() => setDeleteTarget(null)}
+          />
+          <CustomModal
+            visible={discardVisible}
+            title="Discard your changes?"
+            variant="warning"
+            message="This note has changes that aren't saved."
+            confirmText="Discard"
+            cancelText="Keep editing"
+            onConfirm={closeEditor}
+            onCancel={() => setDiscardVisible(false)}
+          />
+        </KeyboardAvoidingView>
+      </Animated.View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  modalScreen: {
-    flex: 1,
-    backgroundColor: darkColors.background,
-  },
-  headerBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing[4],
-    paddingTop: Platform.OS === 'ios' ? spacing[10] : spacing[4],
-    paddingBottom: spacing[3],
-    backgroundColor: darkColors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: darkColors.border,
-  },
-  headerTitle: {
-    ...typography.h3,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-  },
-  headerBtn: {
-    paddingVertical: spacing[1],
-    paddingHorizontal: spacing[2],
-  },
-  backBtnText: {
-    ...typography.bodyLarge,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.semibold,
-  },
-  headerRightActions: {
+  fill: { flex: 1 },
+  screen: { flex: 1, backgroundColor: darkColors.background },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  header: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing[2],
+    minHeight: 60,
+    paddingLeft: spacing[2],
+    paddingRight: spacing[4],
   },
-  plusBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: darkColors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  plusBtnText: {
-    fontSize: 22,
-    fontWeight: fontWeight.bold,
-    color: darkColors.textOnPrimary,
-    lineHeight: 24,
-  },
-  closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: darkColors.surfaceVariant,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeBtnText: {
-    fontSize: 16,
+  title: {
+    ...typography.h2,
+    flex: 1,
     fontWeight: fontWeight.bold,
     color: darkColors.textPrimary,
   },
-  saveBtn: {
-    paddingHorizontal: spacing[4],
-    paddingVertical: spacing[2],
-    backgroundColor: darkColors.primary,
-    borderRadius: radius.md,
+  save: { minHeight: 40, minWidth: 76, borderRadius: radius.full },
+  list: { flexGrow: 1 },
+  note: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing[2],
+    marginLeft: spacing[5],
+    paddingRight: spacing[3],
+    paddingVertical: spacing[4],
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: darkColors.border,
   },
-  saveBtnDisabled: {
-    opacity: 0.6,
-  },
-  saveBtnText: {
-    ...typography.labelLarge,
-    color: darkColors.textOnPrimary,
-    fontWeight: fontWeight.bold,
-  },
-
-  // List styles
-  listContent: {
-    padding: spacing[4],
-    gap: spacing[3],
-  },
-  noteCard: {
-    backgroundColor: darkColors.card,
-    borderRadius: radius.lg,
-    padding: spacing[4],
-    borderWidth: 1,
-    borderColor: darkColors.cardBorder,
-  },
-  noteContent: {
+  noteBody: { flex: 1, gap: spacing[2] },
+  noteText: {
     ...typography.bodyMedium,
     color: darkColors.textPrimary,
     lineHeight: 22,
-    marginBottom: spacing[3],
   },
-  noteFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: spacing[2],
-    borderTopWidth: 1,
-    borderTopColor: darkColors.divider,
-  },
-  noteDate: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-    flex: 1,
-  },
-  cardActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing[3],
-  },
-  actionBtn: {
-    padding: spacing[1],
-  },
-  actionIcon: {
-    fontSize: 16,
-  },
-
-  // Editor styles
-  editorContainer: {
-    flex: 1,
-    padding: spacing[4],
-  },
-  editorInput: {
-    flex: 1,
+  meta: { ...typography.bodySmall, color: darkColors.textSecondary },
+  editor: {
     ...typography.bodyLarge,
-    color: darkColors.textPrimary,
-    fontSize: 16,
-    lineHeight: 24,
-    textAlignVertical: 'top',
-  },
-  editorFooter: {
-    paddingTop: spacing[3],
-    borderTopWidth: 1,
-    borderTopColor: darkColors.divider,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  charCountText: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-  },
-  editorDateText: {
-    ...typography.labelSmall,
-    color: darkColors.textDisabled,
-  },
-
-  // Empty & Loading states
-  centered: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing[6],
-  },
-  emptyIcon: {
-    fontSize: 48,
-    marginBottom: spacing[3],
-  },
-  emptyTitle: {
-    ...typography.h3,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-    marginBottom: spacing[1],
-  },
-  emptySubtitle: {
-    ...typography.bodyMedium,
-    color: darkColors.textSecondary,
-    textAlign: 'center',
-    marginBottom: spacing[5],
-  },
-  addFirstBtn: {
-    backgroundColor: darkColors.primary,
     paddingHorizontal: spacing[5],
-    paddingVertical: spacing[3],
-    borderRadius: radius.md,
+    paddingTop: spacing[3],
+    lineHeight: 27,
+    color: darkColors.textPrimary,
   },
-  addFirstBtnText: {
-    ...typography.labelLarge,
-    color: darkColors.textOnPrimary,
-    fontWeight: fontWeight.bold,
-  },
+  editorFooter: { paddingHorizontal: spacing[5], paddingTop: spacing[3] },
 });

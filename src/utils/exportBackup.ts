@@ -18,7 +18,11 @@ const TABLE_NAMES = ['users', 'documents', 'notes', 'advance_entries'] as const;
 const MEDIA_DIR = RNFS.DocumentDirectoryPath;
 const TEMP_BACKUP_DIR = `${RNFS.CachesDirectoryPath}/ol_backup_temp`;
 const TEMP_RESTORE_DIR = `${RNFS.CachesDirectoryPath}/ol_restore_temp`;
+// Exists only while a restore is under way, so one that is cut off can finish on next launch
 const PENDING_RESTORE_PATH = `${RNFS.DocumentDirectoryPath}/pending_restore.json`;
+// Beside the live folders, so swapping them in is a rename rather than a copy
+const MEDIA_INCOMING = `${MEDIA_DIR}/restore_incoming`;
+const MEDIA_PREVIOUS = `${MEDIA_DIR}/restore_previous`;
 
 type LedgerDump = {
   version: number;
@@ -164,11 +168,49 @@ async function checkpointSqlite(): Promise<void> {
   }
 }
 
-async function restoreLedgerDump(dump: LedgerDump): Promise<void> {
+/** Photo paths are absolute, so point them at this installation's own folder. */
+function relocateMediaPath(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const match = value.match(/^(?:file:\/\/)?\/.*?\/files\/((?:avatars|docs)\/.+)$/);
+  return match ? `${MEDIA_DIR}/${match[1]}` : value;
+}
+
+/** Checks a backup before anything on the phone is touched. */
+function parseDump(text: string): LedgerDump {
+  let dump: LedgerDump;
+  try {
+    dump = JSON.parse(text);
+  } catch {
+    throw new Error('Invalid backup file. Its records could not be read.');
+  }
   if (!dump?.data || typeof dump.data !== 'object') {
     throw new Error('Invalid backup file. ledger.json is missing record data.');
   }
+  if (dump.version > BACKUP_FORMAT_VERSION || dump.schemaVersion > database.schema.version) {
+    throw new Error('This backup was made by a newer version of the app. Update the app first.');
+  }
 
+  const data: LedgerDump['data'] = {};
+  for (const table of TABLE_NAMES) {
+    const rows = dump.data[table];
+    const ids = new Set<unknown>();
+    if (!Array.isArray(rows)) throw new Error(`Invalid backup file. It has no ${table} records.`);
+    for (const row of rows) {
+      if (!row || typeof row.id !== 'string' || !row.id || ids.has(row.id)) {
+        throw new Error(`Invalid backup file. A record in ${table} is damaged.`);
+      }
+      ids.add(row.id);
+    }
+    data[table] = rows.map(row => ({
+      ...row,
+      ...('avatar_path' in row && { avatar_path: relocateMediaPath(row.avatar_path) }),
+      ...('image_path' in row && { image_path: relocateMediaPath(row.image_path) }),
+    }));
+  }
+  return { ...dump, data };
+}
+
+async function replaceAllRecords(dump: LedgerDump): Promise<void> {
   await database.write(async () => {
     await database.unsafeResetDatabase();
   });
@@ -178,7 +220,7 @@ async function restoreLedgerDump(dump: LedgerDump): Promise<void> {
     for (const table of TABLE_NAMES) {
       const collection = database.get(table);
       for (const raw of dump.data[table] ?? []) {
-        if (!raw || (raw as { _status?: string })._status === 'deleted') continue;
+        if ((raw as { _status?: string })._status === 'deleted') continue;
         operations.push(collection.prepareCreateFromDirtyRaw({ ...raw, _changed: '' }));
       }
     }
@@ -186,10 +228,52 @@ async function restoreLedgerDump(dump: LedgerDump): Promise<void> {
       await database.batch(operations);
     }
   });
+}
 
+/** Replaces the records with the backup's, or puts the current ones back if that fails. */
+async function restoreLedgerDump(dump: LedgerDump): Promise<void> {
+  const previous = await dumpLedger();
+  try {
+    await replaceAllRecords(dump);
+  } catch (err) {
+    await replaceAllRecords(previous);
+    throw err;
+  }
   await checkpointSqlite();
 }
 
+async function swapInMedia(): Promise<void> {
+  for (const folder of MEDIA_FOLDERS) {
+    const incoming = `${MEDIA_INCOMING}/${folder}`;
+    const live = `${MEDIA_DIR}/${folder}`;
+    const previous = `${MEDIA_PREVIOUS}/${folder}`;
+    if (!(await RNFS.exists(incoming))) continue;
+    if (await RNFS.exists(live)) {
+      await RNFS.mkdir(MEDIA_PREVIOUS);
+      await RNFS.moveFile(live, previous);
+    }
+    await RNFS.moveFile(incoming, live);
+  }
+}
+
+async function swapBackMedia(): Promise<void> {
+  for (const folder of MEDIA_FOLDERS) {
+    const live = `${MEDIA_DIR}/${folder}`;
+    const previous = `${MEDIA_PREVIOUS}/${folder}`;
+    if (!(await RNFS.exists(previous))) continue;
+    await removeDirRecursive(live);
+    await RNFS.moveFile(previous, live);
+  }
+}
+
+async function clearRestoreFiles(): Promise<void> {
+  // The marker goes first: without it, leftovers can never be applied again
+  if (await RNFS.exists(PENDING_RESTORE_PATH)) await RNFS.unlink(PENDING_RESTORE_PATH);
+  await removeDirRecursive(MEDIA_INCOMING);
+  await removeDirRecursive(MEDIA_PREVIOUS);
+}
+
+/** Finishes a restore that was cut off, for example by the app being closed. */
 export async function applyPendingRestore(): Promise<boolean> {
   if (!(await RNFS.exists(PENDING_RESTORE_PATH))) return false;
 
@@ -199,12 +283,11 @@ export async function applyPendingRestore(): Promise<boolean> {
     await adapter.initializingPromise;
   }
 
-  console.log('[restoreBackup] Applying pending restore from cold start');
-  const text = await RNFS.readFile(PENDING_RESTORE_PATH, 'utf8');
-  const dump = JSON.parse(text) as LedgerDump;
+  const dump = parseDump(await RNFS.readFile(PENDING_RESTORE_PATH, 'utf8'));
+  await swapInMedia();
   await restoreLedgerDump(dump);
-  await RNFS.unlink(PENDING_RESTORE_PATH).catch(() => {});
-  console.log('[restoreBackup] Pending restore applied, records:', recordCount(dump));
+  await clearRestoreFiles();
+  console.log('[restoreBackup] Finished an interrupted restore, records:', recordCount(dump));
   return true;
 }
 
@@ -275,41 +358,39 @@ async function copyMediaForBackup(destRoot: string): Promise<void> {
   }
 }
 
+/** Throws if anything can't be copied: a backup that quietly lacks photos is worse than none. */
 async function copyDirRecursive(src: string, dest: string): Promise<void> {
   if (!(await RNFS.exists(dest))) await RNFS.mkdir(dest);
 
-  try {
-    const items = await RNFS.readDir(src);
-    for (const item of items) {
-      if (item.name.startsWith('ol_backup') || item.name.startsWith('ol_restore')) continue;
-      if (item.isFile() && (isDatabaseFile(item.name) || isJournalFile(item.name))) continue;
-      const destPath = `${dest}/${item.name}`;
-      if (item.isDirectory()) {
-        await copyDirRecursive(item.path, destPath);
-      } else {
-        await RNFS.copyFile(item.path, destPath).catch(() => {});
-      }
+  for (const item of await RNFS.readDir(src)) {
+    const destPath = `${dest}/${item.name}`;
+    if (item.isDirectory()) {
+      await copyDirRecursive(item.path, destPath);
+      continue;
     }
-  } catch (err) {
-    console.warn('[copyDirRecursive] Error listing directory:', src, err);
+    try {
+      await RNFS.copyFile(item.path, destPath);
+    } catch {
+      throw new Error('Could not copy all photos. Check that your phone has free storage.');
+    }
   }
 }
 
-async function restoreMedia(root: string): Promise<void> {
-  const mediaRestoreDir =
-    (await RNFS.exists(`${root}/media`))
-      ? `${root}/media`
-      : await findDirRecursive(root, 'media');
+/** Copies the backup's photos next to the live ones, without touching those yet. */
+async function stageMedia(root: string): Promise<void> {
+  await removeDirRecursive(MEDIA_INCOMING);
+  await removeDirRecursive(MEDIA_PREVIOUS);
 
-  if (!mediaRestoreDir) return;
+  const source = (await RNFS.exists(`${root}/media`))
+    ? `${root}/media`
+    : await findDirRecursive(root, 'media');
+  if (!source) return;
 
-  console.log('[restoreBackup] Restoring media from:', mediaRestoreDir);
+  await RNFS.mkdir(MEDIA_INCOMING);
   for (const folder of MEDIA_FOLDERS) {
-    const src = `${mediaRestoreDir}/${folder}`;
-    const dest = `${MEDIA_DIR}/${folder}`;
-    if (!(await RNFS.exists(src))) continue;
-    await removeDirRecursive(dest);
-    await copyDirRecursive(src, dest);
+    if (await RNFS.exists(`${source}/${folder}`)) {
+      await copyDirRecursive(`${source}/${folder}`, `${MEDIA_INCOMING}/${folder}`);
+    }
   }
 }
 
@@ -322,6 +403,7 @@ function timestamp(): string {
     '_',
     String(now.getHours()).padStart(2, '0'),
     String(now.getMinutes()).padStart(2, '0'),
+    String(now.getSeconds()).padStart(2, '0'),
   ].join('');
 }
 
@@ -337,7 +419,9 @@ export async function exportBackup(): Promise<string> {
     );
 
     await RNFS.writeFile(`${TEMP_BACKUP_DIR}/${LEDGER_JSON}`, JSON.stringify(dump), 'utf8');
-    await copySqliteSidecar(TEMP_BACKUP_DIR);
+    await copySqliteSidecar(TEMP_BACKUP_DIR).catch(e =>
+      console.warn('[exportBackup] SQLite sidecar skipped; ledger.json has every record:', e),
+    );
     await copyMediaForBackup(TEMP_BACKUP_DIR);
 
     const fileName = `OfflineLedger_backup_${timestamp()}.zip`;
@@ -350,12 +434,12 @@ export async function exportBackup(): Promise<string> {
     await zip(TEMP_BACKUP_DIR, primaryZipPath);
     console.log('[exportBackup] ZIP created at:', primaryZipPath);
 
+    const zipSize = await fileSize(primaryZipPath);
     let savedPath = '';
     const downloadsPathsToTry = [
       RNFS.DownloadDirectoryPath ? `${RNFS.DownloadDirectoryPath}/${fileName}` : null,
       '/storage/emulated/0/Download/' + fileName,
       '/sdcard/Download/' + fileName,
-      RNFS.ExternalDirectoryPath ? `${RNFS.ExternalDirectoryPath}/${fileName}` : null,
     ].filter(Boolean) as string[];
 
     for (const targetPath of downloadsPathsToTry) {
@@ -364,11 +448,13 @@ export async function exportBackup(): Promise<string> {
           await RNFS.unlink(targetPath).catch(() => {});
         }
         await RNFS.copyFile(primaryZipPath, targetPath);
+        if ((await fileSize(targetPath)) !== zipSize) throw new Error('Incomplete copy');
         savedPath = targetPath;
         console.log('[exportBackup] Direct saved to Downloads:', targetPath);
         break;
       } catch {
-        // Try the next public location.
+        // Try the next location. If none works, the user is asked where to save it.
+        // (Never the app's own folder: Android deletes that with the app.)
       }
     }
 
@@ -386,9 +472,10 @@ export async function exportBackup(): Promise<string> {
       } else if (firstSaved?.error) {
         throw new Error(`Failed to save backup: ${firstSaved.error}`);
       } else {
-        savedPath = primaryZipPath;
+        throw new Error('The backup was not saved. Please try again.');
       }
     }
+    await RNFS.unlink(primaryZipPath).catch(() => {});
 
     storage.set(StorageKeys.BACKUP_LAST_AT, new Date().toISOString());
     return savedPath;
@@ -466,24 +553,21 @@ export async function restoreBackup(): Promise<RestoreBackupResult> {
         );
       }
 
-      const text = await RNFS.readFile(jsonPath, 'utf8');
-      const dump = JSON.parse(text) as LedgerDump;
-      if (!dump?.data || typeof dump.data !== 'object') {
-        throw new Error('Invalid backup file. ledger.json is missing record data.');
-      }
+      const dump = parseDump(await RNFS.readFile(jsonPath, 'utf8'));
+      await stageMedia(TEMP_RESTORE_DIR);
 
-      console.log('[restoreBackup] Saving pending restore, records:', recordCount(dump));
+      // Nothing live has changed up to here. From now on, either all of it or none of it.
       await RNFS.writeFile(PENDING_RESTORE_PATH, JSON.stringify(dump), 'utf8');
-      await restoreMedia(TEMP_RESTORE_DIR);
-
       try {
+        await swapInMedia();
         await restoreLedgerDump(dump);
       } catch (e) {
-        console.warn(
-          '[restoreBackup] Live database apply failed; pending file will be applied on next launch',
-          e,
-        );
+        console.warn('[restoreBackup] Failed, putting everything back:', e);
+        await swapBackMedia();
+        await clearRestoreFiles();
+        throw new Error('Could not restore this backup. Your current records were kept.');
       }
+      await clearRestoreFiles();
 
       console.log('[restoreBackup] Restore completed successfully.');
       return 'restored';

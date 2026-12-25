@@ -7,7 +7,11 @@ import com.facebook.react.uimanager.ViewManager
 
 class ScreenLockPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> {
-    return listOf(ScreenLockModule(reactContext))
+    return listOf(
+        ScreenLockModule(reactContext),
+        HapticsModule(reactContext),
+        ReceiptShareModule(reactContext),
+    )
   }
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> {

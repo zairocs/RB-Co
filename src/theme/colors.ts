@@ -1,5 +1,6 @@
 // OfflineLedger Design System — Color Tokens
-// Palette: Black & White / Grayscale Monochromatic Theme
+// Black and white, plus three ledger inks that each mean one thing:
+// blue = do this / selected, green = paid, red = over the limit or deleting
 
 export const palette = {
   // Brand / Neutral Grays
@@ -18,6 +19,15 @@ export const palette = {
 
   white:   '#FFFFFF',
   black:   '#000000',
+
+  // Inks: the "Ink" shade for white paper and filled buttons, the other for dark screens
+  blueInk:  '#3459E6',
+  blue:     '#8FA8FF',
+  greenInk: '#15803D',
+  green:    '#4ADE80',
+  redInk:   '#D92D20',
+  red:      '#FF8A80',
+  amber:    '#FBBF24',
 };
 
 export const darkColors = {
@@ -31,6 +41,16 @@ export const darkColors = {
   primary:          palette.white,
   primaryVariant:   palette.gray200,
   primaryContainer: 'rgba(255, 255, 255, 0.12)',
+
+  // Inks
+  accent:           palette.blueInk,
+  accentText:       palette.blue,
+  accentTint:       'rgba(91, 124, 255, 0.16)',
+  paid:             palette.green,
+  paidTint:         'rgba(74, 222, 128, 0.13)',
+  over:             palette.red,
+  overTint:         'rgba(255, 99, 88, 0.13)',
+  warning:          palette.amber,
 
   // Status
   success:          palette.gray200,

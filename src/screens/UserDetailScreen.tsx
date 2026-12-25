@@ -1,104 +1,131 @@
 // OfflineLedger — User Detail Screen
-// Tab host: Profile | Documents | Notepad | Balance
-import React, { useState, useEffect, useCallback } from 'react';
+// One client: Profile | Documents | Notes | Balance | Receipts
+import React, {
+  useState,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  StyleSheet,
-  Alert,
   ActivityIndicator,
+  Alert,
+  Animated,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
 } from 'react-native';
+import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import { StackNavigationProp } from '@react-navigation/stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DocumentsScreen } from './DocumentsScreen';
 import { NotepadScreen } from './NotepadScreen';
 import { BalanceScreen } from './BalanceScreen';
 import { ReceiptsScreen } from './ReceiptsScreen';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import { StackNavigationProp } from '@react-navigation/stack';
 import { Avatar } from '../components/Avatar';
-import { User } from '../db/models/User';
-import { usersCollection } from '../db';
-import { darkColors } from '../theme/colors';
-import { typography, fontWeight } from '../theme/typography';
-import { spacing, radius, shadow } from '../theme/spacing';
-import { formatDate } from '../utils/formatters';
-import { UserStackParamList } from '../navigation/UserStackNavigator';
-import { copyImageToPrivateStorage, deletePrivateFile } from '../utils/fileStorage';
-import { useImagePicker } from '../hooks/useImagePicker';
 import { CustomModal } from '../components/CustomModal';
+import {
+  Appear,
+  Button,
+  EmptyState,
+  Icon,
+  IconButton,
+  Panes,
+  Tap,
+} from '../components/ui';
+import { User } from '../db/models/User';
+import { darkColors } from '../theme/colors';
+import { glide } from '../theme/motion';
+import { typography } from '../theme/typography';
+import { radius, spacing } from '../theme/spacing';
+import { formatDate } from '../utils/formatters';
+import { haptic } from '../utils/haptics';
+import { UserStackParamList } from '../navigation/UserStackNavigator';
+import { deletePrivateFile } from '../utils/fileStorage';
+import { useImagePicker } from '../hooks/useImagePicker';
+import { useClient } from '../hooks/useClient';
 
-type NavProp  = StackNavigationProp<UserStackParamList, 'UserDetail'>;
-type RoutePr  = RouteProp<UserStackParamList, 'UserDetail'>;
+type NavProp = StackNavigationProp<UserStackParamList, 'UserDetail'>;
+type RoutePr = RouteProp<UserStackParamList, 'UserDetail'>;
 
 type TabId = 'profile' | 'documents' | 'notepad' | 'balance' | 'receipts';
 
 const TABS: { id: TabId; label: string; icon: string }[] = [
-  { id: 'profile',   label: 'Profile',   icon: '👤' },
-  { id: 'documents', label: 'Docs',      icon: '📄' },
-  { id: 'notepad',   label: 'Notes',     icon: '📝' },
-  { id: 'balance',   label: 'Balance',   icon: '💰' },
-  { id: 'receipts',  label: 'Receipts',  icon: '🧾' },
+  { id: 'profile', label: 'Profile', icon: 'person' },
+  { id: 'documents', label: 'Docs', icon: 'documents' },
+  { id: 'notepad', label: 'Notes', icon: 'reader' },
+  { id: 'balance', label: 'Balance', icon: 'wallet' },
+  { id: 'receipts', label: 'Receipts', icon: 'receipt' },
 ];
+const TAB_ORDER = TABS.map(tab => tab.id);
 
 export function UserDetailScreen() {
   const navigation = useNavigation<NavProp>();
-  const route      = useRoute<RoutePr>();
-  const { userId } = route.params;
+  const { userId } = useRoute<RoutePr>().params;
+  const { user, loading } = useClient(userId);
 
-  const [user, setUser]                 = useState<User | null>(null);
-  const [activeTab, setTab]             = useState<TabId>('profile');
-  const [loading, setLoading]           = useState(true);
+  const [activeTab, setTab] = useState<TabId>('profile');
   const [confirmDeleteVisible, setConfirmDeleteVisible] = useState(false);
-  const [isDeleting, setIsDeleting]     = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const { pickFromGallery } = useImagePicker({
     subDir: 'avatars',
-    onSuccess: async (savedPath) => {
-      if (user) {
-        if (user.avatarPath) {
-          await deletePrivateFile(user.avatarPath);
-        }
-        await user.updateDetails({ avatarPath: savedPath });
-      }
+    onSuccess: async savedPath => {
+      if (!user) return;
+      const previous = user.avatarPath;
+      await user.updateDetails({ avatarPath: savedPath });
+      if (previous) await deletePrivateFile(previous);
+      haptic('success');
     },
-    onError: (msg) => Alert.alert('Avatar Error', msg),
+    onError: msg => Alert.alert('Could not change the photo', msg),
   });
-
-  useEffect(() => {
-    let sub: any;
-    usersCollection.findAndObserve(userId).subscribe(u => {
-      setUser(u);
-      if (u) navigation.setOptions({ title: 'RB Co.' });
-      setLoading(false);
-    });
-    return () => sub?.unsubscribe?.();
-  }, [userId, navigation]);
-
-  const handleAvatarPress = useCallback(() => {
-    pickFromGallery();
-  }, [pickFromGallery]);
 
   const handleEdit = useCallback(() => {
     navigation.navigate('AddEditUser', { userId });
   }, [navigation, userId]);
 
-  const handleDelete = useCallback(() => {
-    setConfirmDeleteVisible(true);
-  }, []);
+  const hasUser = !!user;
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: hasUser
+        ? () => (
+            <View style={styles.headerActions}>
+              <IconButton
+                icon="pencil-outline"
+                label="Edit client"
+                onPress={handleEdit}
+              />
+              <IconButton
+                icon="trash-outline"
+                label="Delete client"
+                feedback={null}
+                onPress={() => setConfirmDeleteVisible(true)}
+              />
+            </View>
+          )
+        : undefined,
+    });
+  }, [navigation, hasUser, handleEdit]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!user) return;
     setIsDeleting(true);
     try {
-      if (user.avatarPath) {
-        await deletePrivateFile(user.avatarPath);
-      }
-      await user.deleteWithRelated();
+      const files = await user.deleteWithRelated();
+      await Promise.all(files.map(deletePrivateFile));
       setConfirmDeleteVisible(false);
+      haptic('success');
       navigation.goBack();
     } catch (err) {
       console.warn('[UserDetailScreen] Delete client failed:', err);
+      setConfirmDeleteVisible(false);
+      haptic('error');
+      Alert.alert(
+        'Client not deleted',
+        'Nothing was removed. Please try again.',
+      );
     } finally {
       setIsDeleting(false);
     }
@@ -115,100 +142,136 @@ export function UserDetailScreen() {
   if (!user) {
     return (
       <View style={styles.centered}>
-        <Text style={styles.errorText}>Client not found.</Text>
+        <EmptyState
+          icon="person-outline"
+          title="Client not found"
+          hint="This client may have been deleted. Go back to see your current list."
+        />
       </View>
     );
   }
 
+  const renderTab = (id: TabId) => {
+    switch (id) {
+      case 'profile':
+        return <ProfileTab user={user} onEdit={handleEdit} />;
+      case 'documents':
+        return <DocumentsScreen userId={userId} />;
+      case 'notepad':
+        return <NotepadScreen userId={userId} />;
+      case 'balance':
+        return <BalanceScreen userId={userId} />;
+      case 'receipts':
+        return <ReceiptsScreen userId={userId} />;
+    }
+  };
+
   return (
-    <View style={styles.screen}>
-      {/* ── Header card ─────────────────────────────────────────────── */}
-      <View style={styles.headerCard}>
-        <View style={styles.avatarColumn}>
-          <Avatar
-            name={user.name}
-            avatarPath={user.avatarPath}
-            size={72}
-            enablePreview
-          />
-          <TouchableOpacity
-            style={styles.changePhotoBtn}
-            onPress={handleAvatarPress}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.changePhotoText}>Change Photo</Text>
-          </TouchableOpacity>
+    <Appear style={styles.screen}>
+      <View style={styles.header}>
+        <View>
+          <Avatar name={user.name} avatarPath={user.avatarPath} size={72} />
+          <View style={styles.photoBadge}>
+            <IconButton
+              icon="camera-outline"
+              label="Change photo"
+              size={30}
+              color={darkColors.textOnPrimary}
+              onPress={pickFromGallery}
+            />
+          </View>
         </View>
         <View style={styles.headerInfo}>
-          <Text style={styles.headerName} numberOfLines={1}>{user.name}</Text>
-          <Text style={styles.headerPhone}>{user.phone}</Text>
-          {!!user.cnic && (
-            <Text style={styles.headerCnic}>{user.cnic}</Text>
-          )}
-          <Text style={styles.headerMeta}>
-            Added {formatDate(user.createdAt)}
+          <Text style={styles.name} numberOfLines={2}>
+            {user.name}
           </Text>
-        </View>
-        <View style={styles.headerActions}>
-          <TouchableOpacity style={styles.iconBtn} onPress={handleEdit}>
-            <Text style={styles.iconBtnText}>✎</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.iconBtn, styles.iconBtnDanger]}
-            onPress={handleDelete}
-          >
-            <Text style={[styles.iconBtnText, { color: darkColors.error }]}>🗑</Text>
-          </TouchableOpacity>
+          <Text style={styles.meta}>Added {formatDate(user.createdAt)}</Text>
         </View>
       </View>
 
-      {/* ── Tab bar ─────────────────────────────────────────────────── */}
-      <View style={styles.tabBar}>
-        {TABS.map(tab => (
-          <TouchableOpacity
-            key={tab.id}
-            style={[styles.tabItem, activeTab === tab.id && styles.tabItemActive]}
-            onPress={() => setTab(tab.id)}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.tabIcon}>{tab.icon}</Text>
-            <Text
-              style={[
-                styles.tabLabel,
-                activeTab === tab.id && styles.tabLabelActive,
-              ]}
-            >
-              {tab.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <TabBar active={activeTab} onChange={setTab} />
 
-      {/* ── Tab Content ─────────────────────────────────────────────── */}
-      <View style={styles.tabContent}>
-        {activeTab === 'profile'   && <ProfileTab user={user} onEdit={handleEdit} />}
-        {activeTab === 'documents' && <DocumentsScreen userId={userId} />}
-        {activeTab === 'notepad'   && <NotepadScreen   userId={userId} />}
-        {activeTab === 'balance'   && <BalanceScreen   userId={userId} />}
-        {activeTab === 'receipts'  && <ReceiptsScreen  userId={userId} />}
-      </View>
+      <Panes order={TAB_ORDER} active={activeTab} render={renderTab} />
 
-      {/* Delete Client Custom Modal (Danger: 2 buttons, Cancel gray & Delete Red) */}
       <CustomModal
         visible={confirmDeleteVisible}
-        title="Delete Client"
-        icon="🗑️"
+        title={`Delete ${user.name}?`}
         variant="danger"
-        message={
-          user
-            ? `Are you sure you want to permanently delete ${user.name} and ALL associated records (documents, notes, balance)?`
-            : ''
-        }
+        message="Their documents, notes, advances and balance will be deleted too. This can't be undone."
         confirmText="Delete"
-        cancelText="Cancel"
         loading={isDeleting}
         onConfirm={handleConfirmDelete}
         onCancel={() => setConfirmDeleteVisible(false)}
+      />
+    </Appear>
+  );
+}
+
+// ── Tab bar with a sliding underline ────────────────────────────────────────
+
+function TabBar({
+  active,
+  onChange,
+}: {
+  active: TabId;
+  onChange: (id: TabId) => void;
+}) {
+  const { width } = useWindowDimensions();
+  const tabWidth = (width - spacing[2] * 2) / TABS.length;
+  const index = TABS.findIndex(tab => tab.id === active);
+  const slide = useRef(new Animated.Value(index)).current;
+
+  useEffect(() => {
+    glide(slide, index).start();
+  }, [index, slide]);
+
+  return (
+    <View style={styles.tabBar} accessibilityRole="tablist">
+      {TABS.map(tab => {
+        const selected = tab.id === active;
+        const color = selected
+          ? darkColors.accentText
+          : darkColors.textSecondary;
+        return (
+          <Tap
+            key={tab.id}
+            style={styles.tabItem}
+            feedback={selected ? null : 'selection'}
+            onPress={() => onChange(tab.id)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            accessibilityLabel={tab.label}
+          >
+            <Icon
+              name={selected ? tab.icon : `${tab.icon}-outline`}
+              size={21}
+              color={color}
+            />
+            <Text
+              style={[styles.tabLabel, { color }]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.2}
+            >
+              {tab.label}
+            </Text>
+          </Tap>
+        );
+      })}
+      <Animated.View
+        style={[
+          styles.tabUnderline,
+          {
+            width: tabWidth - spacing[5],
+            transform: [
+              {
+                translateX: slide.interpolate({
+                  inputRange: [0, TABS.length - 1],
+                  outputRange: [0, tabWidth * (TABS.length - 1)],
+                }),
+              },
+            ],
+          },
+        ]}
       />
     </View>
   );
@@ -217,163 +280,127 @@ export function UserDetailScreen() {
 // ── Profile Tab ─────────────────────────────────────────────────────────────
 
 function ProfileTab({ user, onEdit }: { user: User; onEdit: () => void }) {
-  const rows: { label: string; value: string | undefined; icon: string }[] = [
-    { label: 'Phone',   value: user.phone,   icon: '📞' },
-    { label: 'CNIC',    value: user.cnic,    icon: '🪪' },
-    { label: 'Email',   value: user.email,   icon: '✉️' },
-    { label: 'Address', value: user.address, icon: '📍' },
+  const insets = useSafeAreaInsets();
+  const rows = [
+    { label: 'Phone', value: user.phone, icon: 'call-outline' },
+    { label: 'CNIC', value: user.cnic, icon: 'card-outline' },
+    { label: 'Email', value: user.email, icon: 'mail-outline' },
+    { label: 'Address', value: user.address, icon: 'location-outline' },
   ];
+  const missing = rows.some(row => !row.value);
 
   return (
     <ScrollView
-      style={styles.profileScroll}
-      contentContainerStyle={styles.profileContent}
+      contentContainerStyle={[
+        styles.profile,
+        { paddingBottom: Math.max(insets.bottom, 12) + spacing[5] },
+      ]}
       showsVerticalScrollIndicator={false}
     >
-      {rows.map(row =>
-        row.value ? (
-          <View key={row.label} style={styles.profileRow}>
-            <Text style={styles.profileRowIcon}>{row.icon}</Text>
-            <View style={styles.profileRowBody}>
-              <Text style={styles.profileRowLabel}>{row.label}</Text>
-              <Text style={styles.profileRowValue}>{row.value}</Text>
-            </View>
+      {rows.map(row => (
+        <View key={row.label} style={styles.profileRow}>
+          <View style={styles.profileIcon}>
+            <Icon name={row.icon} size={19} color={darkColors.accentText} />
           </View>
-        ) : null,
-      )}
-
-      <TouchableOpacity style={styles.editProfileBtn} onPress={onEdit} activeOpacity={0.8}>
-        <Text style={styles.editProfileBtnText}>Edit Profile</Text>
-      </TouchableOpacity>
+          <View style={styles.profileBody}>
+            <Text style={styles.profileLabel}>{row.label}</Text>
+            <Text
+              style={[styles.profileValue, !row.value && styles.profileEmpty]}
+              selectable
+            >
+              {row.value || 'Not added'}
+            </Text>
+          </View>
+        </View>
+      ))}
+      <Button
+        label={missing ? 'Add missing details' : 'Edit details'}
+        variant="secondary"
+        onPress={onEdit}
+        style={styles.editButton}
+      />
     </ScrollView>
   );
 }
 
-// ── Placeholder for Phase 4–6 tabs ──────────────────────────────────────────
-
-function PlaceholderTab({ icon, label, hint }: { icon: string; label: string; hint: string }) {
-  return (
-    <View style={styles.placeholderTab}>
-      <Text style={styles.placeholderIcon}>{icon}</Text>
-      <Text style={styles.placeholderLabel}>{label}</Text>
-      <Text style={styles.placeholderHint}>{hint}</Text>
-    </View>
-  );
-}
-
-// ── Styles ──────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
-  screen:  { flex: 1, backgroundColor: darkColors.background },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: darkColors.background },
-  errorText: { color: darkColors.textSecondary, ...typography.bodyMedium },
+  screen: { flex: 1, backgroundColor: darkColors.background },
+  centered: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: darkColors.background,
+  },
 
-  // Header card
-  headerCard: {
+  headerActions: {
+    flexDirection: 'row',
+    gap: spacing[1],
+    marginRight: spacing[3],
+  },
+  header: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: darkColors.surface,
-    paddingHorizontal: spacing[4],
-    paddingVertical: spacing[4],
-    gap: spacing[3],
-    borderBottomWidth: 1,
-    borderBottomColor: darkColors.border,
+    gap: spacing[5],
+    paddingHorizontal: spacing[5],
+    paddingTop: spacing[1],
+    paddingBottom: spacing[5],
   },
-  avatarColumn: {
-    alignItems: 'center',
-    gap: 6,
+  photoBadge: {
+    position: 'absolute',
+    right: -8,
+    bottom: -6,
+    borderRadius: 18,
+    borderWidth: 3,
+    borderColor: darkColors.background,
+    backgroundColor: darkColors.primary,
   },
-  changePhotoBtn: {
-    paddingHorizontal: spacing[2],
-    paddingVertical: 2,
-    borderRadius: radius.sm,
-    backgroundColor: darkColors.surfaceVariant,
-  },
-  changePhotoText: {
-    ...typography.labelSmall,
-    fontSize: 10,
-    color: darkColors.primary,
-    fontWeight: fontWeight.bold,
-  },
-  headerInfo:  { flex: 1, gap: 2 },
-  headerName:  { ...typography.h3, color: darkColors.textPrimary, fontWeight: fontWeight.bold },
-  headerPhone: { ...typography.bodySmall, color: darkColors.textSecondary },
-  headerCnic:  { ...typography.labelSmall, color: darkColors.textDisabled, letterSpacing: 0.5 },
-  headerMeta:  { ...typography.labelSmall, color: darkColors.textDisabled, marginTop: 2 },
-  headerActions: { gap: spacing[2] },
-  iconBtn: {
-    width: 36, height: 36, borderRadius: 18,
-    backgroundColor: darkColors.surfaceVariant,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  iconBtnDanger: { backgroundColor: darkColors.errorContainer },
-  iconBtnText: { fontSize: 16, color: darkColors.textSecondary },
+  headerInfo: { flex: 1, gap: spacing[1] },
+  name: { ...typography.h1, color: darkColors.textPrimary },
+  meta: { ...typography.bodySmall, color: darkColors.textSecondary },
 
-  // Tab bar
   tabBar: {
     flexDirection: 'row',
-    backgroundColor: darkColors.surface,
     paddingHorizontal: spacing[2],
-    paddingVertical: spacing[2],
     borderBottomWidth: 1,
     borderBottomColor: darkColors.border,
-    gap: spacing[1],
   },
   tabItem: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: spacing[2],
-    borderRadius: radius.md,
-    gap: 2,
-  },
-  tabItemActive: {
-    backgroundColor: darkColors.surfaceVariant,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-  },
-  tabIcon:  { fontSize: 18 },
-  tabLabel: { ...typography.labelSmall, color: darkColors.textDisabled, fontSize: 11 },
-  tabLabelActive: { color: darkColors.textPrimary, fontWeight: fontWeight.bold },
-
-  // Tab content
-  tabContent: { flex: 1 },
-
-  // Profile tab
-  profileScroll: { flex: 1 },
-  profileContent: {
-    padding: spacing[4],
     gap: spacing[1],
+    paddingTop: spacing[2],
+    paddingBottom: spacing[3],
   },
-  profileRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: darkColors.surface,
+  tabLabel: { ...typography.labelSmall, fontSize: 12, letterSpacing: 0 },
+  tabUnderline: {
+    position: 'absolute',
+    bottom: -1,
+    left: spacing[2] + spacing[5] / 2,
+    height: 3,
+    borderTopLeftRadius: 3,
+    borderTopRightRadius: 3,
+    backgroundColor: darkColors.accentText,
+  },
+  profile: { paddingHorizontal: spacing[5], paddingTop: spacing[2] },
+  profileRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[4] },
+  profileIcon: {
+    width: 38,
+    height: 38,
     borderRadius: radius.md,
-    padding: spacing[4],
-    marginBottom: spacing[2],
-    gap: spacing[3],
-    borderWidth: 1,
-    borderColor: darkColors.cardBorder,
-  },
-  profileRowIcon: { fontSize: 20, marginTop: 1 },
-  profileRowBody: { flex: 1 },
-  profileRowLabel: { ...typography.labelSmall, color: darkColors.textDisabled, marginBottom: 2 },
-  profileRowValue: { ...typography.bodyMedium, color: darkColors.textPrimary },
-  editProfileBtn: {
-    backgroundColor: darkColors.primaryContainer,
-    borderRadius: radius.xl,
-    paddingVertical: spacing[3],
     alignItems: 'center',
-    marginTop: spacing[4],
-    borderWidth: 1,
-    borderColor: darkColors.primary,
+    justifyContent: 'center',
+    backgroundColor: darkColors.accentTint,
   },
-  editProfileBtnText: { ...typography.labelLarge, color: darkColors.primary, fontWeight: fontWeight.semibold },
-
-  // Placeholder tab
-  placeholderTab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing[3] },
-  placeholderIcon: { fontSize: 56 },
-  placeholderLabel: { ...typography.h3, color: darkColors.textPrimary },
-  placeholderHint:  { ...typography.bodySmall, color: darkColors.textDisabled },
+  profileBody: {
+    flex: 1,
+    gap: 2,
+    paddingVertical: spacing[4],
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: darkColors.border,
+  },
+  profileLabel: { ...typography.bodySmall, color: darkColors.textSecondary },
+  profileValue: { ...typography.bodyLarge, color: darkColors.textPrimary },
+  profileEmpty: { color: darkColors.textDisabled },
+  editButton: { marginTop: spacing[6] },
 });

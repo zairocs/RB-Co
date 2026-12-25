@@ -1,28 +1,30 @@
-// OfflineLedger — Modernized Lock Screen with Animated PIN & Biometrics
+// OfflineLedger — Lock Screen: PIN pad and fingerprint unlock
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
-  View,
-  Text,
-  Image,
-  TouchableOpacity,
-  StyleSheet,
   Animated,
-  StatusBar,
-  ActivityIndicator,
-  Alert,
   AppState,
+  Image,
+  StatusBar,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ReactNativeBiometrics from 'react-native-biometrics';
 import { useAuthStore } from '../store/useAuthStore';
 import { CustomModal } from '../components/CustomModal';
-import { darkColors } from '../theme/colors';
+import { Appear, Icon, Tap } from '../components/ui';
+import { darkColors, palette } from '../theme/colors';
 import { typography, fontWeight } from '../theme/typography';
-import { spacing, radius, shadow } from '../theme/spacing';
+import { glide, motion } from '../theme/motion';
+import { radius, spacing } from '../theme/spacing';
+import { haptic } from '../utils/haptics';
 
 function getBiometricsInstance() {
   try {
-    const BiometricsClass = (ReactNativeBiometrics as any)?.default || ReactNativeBiometrics;
+    const BiometricsClass =
+      (ReactNativeBiometrics as any)?.default || ReactNativeBiometrics;
     if (typeof BiometricsClass === 'function') {
       return new BiometricsClass({ allowDeviceCredentials: false });
     }
@@ -34,134 +36,127 @@ function getBiometricsInstance() {
 
 type LockMode = 'unlock' | 'setup' | 'confirm';
 const PIN_LENGTH = 4;
+const GRANTED_BEAT = 180;
 
-// ── PIN Dot Indicators with Scale Animation ───────────────────────────────────
+// ── PIN cells ───────────────────────────────────────────────────────────────
 
-function PinDots({ count, shake }: { count: number; shake: Animated.Value }) {
-  const dotScales = useRef(
-    Array.from({ length: PIN_LENGTH }, () => new Animated.Value(1)),
-  ).current;
+type CellState = 'normal' | 'error' | 'granted';
 
-  useEffect(() => {
-    Array.from({ length: PIN_LENGTH }).forEach((_, i) => {
-      Animated.spring(dotScales[i], {
-        toValue: i < count ? 1.25 : 1,
-        useNativeDriver: true,
-        friction: 5,
-        tension: 100,
-      }).start(() => {
-        Animated.spring(dotScales[i], {
-          toValue: i < count ? 1.1 : 1,
-          useNativeDriver: true,
-          friction: 6,
-        }).start();
-      });
-    });
-  }, [count, dotScales]);
-
+function PinCells({
+  count,
+  state,
+  shake,
+}: {
+  count: number;
+  state: CellState;
+  shake: Animated.Value;
+}) {
+  const translateX = shake.interpolate({
+    inputRange: [0, 0.2, 0.4, 0.6, 0.8, 1],
+    outputRange: [0, -14, 14, -14, 14, 0],
+  });
   return (
     <Animated.View
-      style={[
-        styles.dotsRow,
-        {
-          transform: [
-            {
-              translateX: shake.interpolate({
-                inputRange: [0, 0.2, 0.4, 0.6, 0.8, 1],
-                outputRange: [0, -14, 14, -14, 14, 0],
-              }),
-            },
-          ],
-        },
-      ]}
+      style={[styles.cells, { transform: [{ translateX }] }]}
+      accessible
+      accessibilityLabel={`${count} of ${PIN_LENGTH} digits entered`}
     >
-      {Array.from({ length: PIN_LENGTH }).map((_, i) => (
-        <Animated.View
+      {Array.from({ length: PIN_LENGTH }, (_, i) => (
+        <View
           key={i}
           style={[
-            styles.dot,
-            i < count && styles.dotFilled,
-            { transform: [{ scale: dotScales[i] }] },
+            styles.cell,
+            i === count && styles.cellNext,
+            state === 'error' && styles.cellError,
+            state === 'granted' && styles.cellGranted,
           ]}
-        />
+        >
+          {i < count && (
+            <Appear
+              scale={0.3}
+              style={[styles.dot, state === 'granted' && styles.dotGranted]}
+            >
+              {null}
+            </Appear>
+          )}
+        </View>
       ))}
     </Animated.View>
   );
 }
 
-// ── Number Pad Item with Press Animation ──────────────────────────────────────
+// ── Number pad ──────────────────────────────────────────────────────────────
 
-function KeyButton({
-  val,
-  onPress,
-  disabled,
-}: {
-  val: string;
-  onPress: (k: string) => void;
-  disabled?: boolean;
-}) {
-  const scaleAnim = useRef(new Animated.Value(1)).current;
+const ROWS = [
+  ['1', '2', '3'],
+  ['4', '5', '6'],
+  ['7', '8', '9'],
+  ['bio', '0', 'back'],
+];
 
-  const handlePressIn = () => {
-    Animated.spring(scaleAnim, {
-      toValue: 0.9,
-      useNativeDriver: true,
-      friction: 8,
-    }).start();
-  };
-
-  const handlePressOut = () => {
-    Animated.spring(scaleAnim, {
-      toValue: 1,
-      useNativeDriver: true,
-      friction: 5,
-    }).start();
-  };
-
-  return (
-    <TouchableOpacity
-      activeOpacity={0.7}
-      disabled={disabled}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
-      onPress={() => onPress(val)}
-      style={styles.padKey}
-    >
-      <Animated.View
-        style={[
-          styles.padKeyBtn,
-          disabled && styles.padKeyDisabled,
-          { transform: [{ scale: scaleAnim }] },
-        ]}
-      >
-        <Text style={[styles.padKeyText, val === '⌫' && styles.padKeyTextBackspace]}>
-          {val}
-        </Text>
-      </Animated.View>
-    </TouchableOpacity>
-  );
+interface NumberPadProps {
+  onDigit: (digit: string) => void;
+  onBackspace: () => void;
+  /** Omitted when fingerprint unlock isn't available */
+  onBiometric?: () => void;
+  disabled: boolean;
 }
 
-// ── Number Pad ────────────────────────────────────────────────────────────────
-
-const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
-
 function NumberPad({
-  onKey,
+  onDigit,
+  onBackspace,
+  onBiometric,
   disabled,
-}: {
-  onKey: (key: string) => void;
-  disabled?: boolean;
-}) {
+}: NumberPadProps) {
+  const { height } = useWindowDimensions();
+  const keyStyle = { height: height < 700 ? 54 : 66 };
+
+  const renderKey = (key: string) => {
+    if (key === 'bio' && !onBiometric)
+      return <View key={key} style={[styles.key, keyStyle]} />;
+    if (key === 'bio' || key === 'back') {
+      const bio = key === 'bio';
+      return (
+        <Tap
+          key={key}
+          instant
+          scaleTo={0.94}
+          disabled={disabled}
+          style={[styles.key, keyStyle, bio && styles.bioKey]}
+          onPress={bio ? onBiometric : onBackspace}
+          accessibilityLabel={bio ? 'Unlock with fingerprint' : 'Delete digit'}
+        >
+          <Icon
+            name={bio ? 'finger-print' : 'backspace-outline'}
+            size={27}
+            color={bio ? darkColors.accentText : darkColors.textPrimary}
+          />
+        </Tap>
+      );
+    }
+    return (
+      <Tap
+        key={key}
+        instant
+        scaleTo={0.94}
+        disabled={disabled}
+        style={[styles.key, styles.digitKey, keyStyle]}
+        onPress={() => onDigit(key)}
+      >
+        <Text style={styles.digit} maxFontSizeMultiplier={1.2}>
+          {key}
+        </Text>
+      </Tap>
+    );
+  };
+
   return (
     <View style={styles.pad}>
-      {KEYS.map((key, idx) =>
-        key ? (
-          <KeyButton key={idx} val={key} onPress={onKey} disabled={disabled} />
-        ) : (
-          <View key={idx} style={styles.padKey} />
-        ),
-      )}
+      {ROWS.map(row => (
+        <View key={row[0]} style={styles.padRow}>
+          {row.map(renderKey)}
+        </View>
+      ))}
     </View>
   );
 }
@@ -181,39 +176,36 @@ export function LockScreen() {
   } = useAuthStore();
 
   const [mode, setMode] = useState<LockMode>(isPinSet ? 'unlock' : 'setup');
-  const [pin, setPin_] = useState('');
+  const [pin, setPinDigits] = useState('');
   const [setupPin, setSetupPin] = useState('');
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [syncStatus, setSyncStatus] = useState('Verifying Security PIN...');
+  const [busy, setBusy] = useState(false);
+  const [granted, setGranted] = useState(false);
   const [biometricAvail, setBioAvail] = useState(false);
-  const [showBioPrompt, setShowBioPrompt] = useState(false);
+  // The chosen PIN, held while we ask about fingerprint unlock
+  const [newPin, setNewPin] = useState<string | null>(null);
 
+  // Always the latest digits, so fast typing never drops one between renders
+  const pinRef = useRef('');
   const shakeAnim = useRef(new Animated.Value(0)).current;
-  const progressAnim = useRef(new Animated.Value(0)).current;
 
-  // ── Syncing animation launcher ───────────────────────────────────────────
-  const startSyncSequence = useCallback((onComplete: () => void) => {
-    setSyncing(true);
-    progressAnim.setValue(0);
+  const updatePin = useCallback((next: string) => {
+    pinRef.current = next;
+    setPinDigits(next);
+  }, []);
 
-    // Animate progress bar across 1.8 seconds
-    Animated.timing(progressAnim, {
-      toValue: 1,
-      duration: 1800,
-      useNativeDriver: false,
-    }).start();
-
-    // Sequence of realistic status updates
-    setTimeout(() => setSyncStatus('Decrypting Offline Storage...'), 400);
-    setTimeout(() => setSyncStatus('Loading Client Records & Media...'), 900);
-    setTimeout(() => setSyncStatus('Preparing Ledger Workspace...'), 1400);
-
-    setTimeout(() => {
-      onComplete();
-    }, 1850);
-  }, [progressAnim]);
+  // Show the filled cells and "Unlocked" for a beat, then open the app
+  const leave = useRef(new Animated.Value(0)).current;
+  const finishUnlock = useCallback(
+    (open: () => void) => {
+      haptic('success');
+      setGranted(true);
+      setTimeout(() => glide(leave, 1, motion.exit).start(), GRANTED_BEAT);
+      // On a timer of its own, so the app opens even if the animation is interrupted
+      setTimeout(open, GRANTED_BEAT + motion.exit);
+    },
+    [leave],
+  );
 
   // ── Check biometric availability ─────────────────────────────────────────
   useEffect(() => {
@@ -238,19 +230,19 @@ export function LockScreen() {
         cancelButtonText: 'Use PIN',
       });
       if (success) {
-        startSyncSequence(() => biometricUnlock());
+        finishUnlock(biometricUnlock);
       }
     } catch {
       // User cancelled or biometric failed — fall back to PIN
     }
-  }, [biometricUnlock, startSyncSequence]);
+  }, [biometricUnlock, finishUnlock]);
 
   // Auto-trigger if biometric is enabled
   useEffect(() => {
-    if (mode === 'unlock' && biometricAvail && isBiometricEnabled && !syncing) {
+    if (mode === 'unlock' && biometricAvail && isBiometricEnabled && !granted) {
       triggerBiometric();
     }
-  }, [mode, biometricAvail, isBiometricEnabled, syncing, triggerBiometric]);
+  }, [mode, biometricAvail, isBiometricEnabled, granted, triggerBiometric]);
 
   // Re-trigger biometric prompt when app comes back to foreground (e.g. phone unlock)
   useEffect(() => {
@@ -260,358 +252,286 @@ export function LockScreen() {
         mode === 'unlock' &&
         biometricAvail &&
         isBiometricEnabled &&
-        !syncing
+        !granted
       ) {
         triggerBiometric();
       }
     });
     return () => subscription.remove();
-  }, [mode, biometricAvail, isBiometricEnabled, syncing, triggerBiometric]);
+  }, [mode, biometricAvail, isBiometricEnabled, granted, triggerBiometric]);
 
-  // ── Shake animation for wrong PIN ────────────────────────────────────────
-  const triggerShake = useCallback(() => {
-    shakeAnim.setValue(0);
-    Animated.sequence([
-      Animated.timing(shakeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
-    ]).start(() => shakeAnim.setValue(0));
-  }, [shakeAnim]);
+  // ── Wrong PIN: shake, buzz and start again ───────────────────────────────
+  const reject = useCallback(
+    (message: string) => {
+      haptic('error');
+      setError(message);
+      updatePin('');
+      shakeAnim.setValue(0);
+      Animated.timing(shakeAnim, {
+        toValue: 1,
+        duration: 400,
+        useNativeDriver: true,
+      }).start(() => shakeAnim.setValue(0));
+    },
+    [shakeAnim, updatePin],
+  );
 
-  // ── Handle PIN digit entry ────────────────────────────────────────────────
-  const handleKey = useCallback(
-    async (key: string) => {
-      if (loading || syncing) return;
+  const handleBackspace = useCallback(() => {
+    updatePin(pinRef.current.slice(0, -1));
+    setError('');
+  }, [updatePin]);
 
-      if (key === '⌫') {
-        setPin_(prev => prev.slice(0, -1));
-        setError('');
-        return;
-      }
+  const handleDigit = useCallback(
+    async (digit: string) => {
+      if (busy || granted || pinRef.current.length >= PIN_LENGTH) return;
 
-      const next = pin + key;
-      setPin_(next);
+      const next = pinRef.current + digit;
+      updatePin(next);
       setError('');
-
       if (next.length < PIN_LENGTH) return;
 
-      // PIN complete — process it
-      setLoading(true);
-
-      if (mode === 'setup') {
-        setSetupPin(next);
-        setMode('confirm');
-        setPin_('');
-        setLoading(false);
-      } else if (mode === 'confirm') {
-        if (next === setupPin) {
-          await setPin(next);
-          // Ask user to enable biometric unlock if sensor available
-          if (biometricAvail && !isBiometricEnabled) {
-            setShowBioPrompt(true);
+      setBusy(true);
+      try {
+        if (mode === 'setup') {
+          setSetupPin(next);
+          setMode('confirm');
+          updatePin('');
+        } else if (mode === 'confirm') {
+          if (next !== setupPin) {
+            setMode('setup');
+            setSetupPin('');
+            reject("The PINs didn't match. Choose a PIN again.");
+          } else if (biometricAvail && !isBiometricEnabled) {
+            // Ask first: saving the PIN opens the app and closes this screen
+            setNewPin(next);
+          } else {
+            finishUnlock(() => setPin(next));
           }
+        } else if (await verifyPin(next)) {
+          finishUnlock(unlock);
         } else {
-          triggerShake();
-          setError("PINs don't match. Try again.");
-          setMode('setup');
-          setSetupPin('');
-          setPin_('');
+          reject('Wrong PIN. Try again.');
         }
-        setLoading(false);
-      } else {
-        // 'unlock' mode
-        const valid = await verifyPin(next);
-        if (valid) {
-          setLoading(false);
-          startSyncSequence(() => {
-            unlock();
-          });
-        } else {
-          triggerShake();
-          setError('Incorrect PIN. Try again.');
-          setPin_('');
-          setLoading(false);
-        }
+      } finally {
+        setBusy(false);
       }
     },
     [
-      pin,
+      busy,
+      granted,
       mode,
-      loading,
-      syncing,
       setupPin,
+      biometricAvail,
+      isBiometricEnabled,
       setPin,
       verifyPin,
       unlock,
-      triggerShake,
-      biometricAvail,
-      isBiometricEnabled,
-      setBiometricEnabled,
-      startSyncSequence,
+      updatePin,
+      finishUnlock,
+      reject,
     ],
   );
 
-  const titles: Record<LockMode, string> = {
-    unlock: 'Enter Security PIN',
-    setup: 'Set Access PIN',
-    confirm: 'Confirm Access PIN',
-  };
-  const subtitles: Record<LockMode, string> = {
-    unlock: 'Enter your 4-digit PIN to access your ledger',
-    setup: 'Create a 4-digit PIN to secure your data',
-    confirm: 'Re-enter your 4-digit PIN to confirm',
+  const finishSetup = (enableBiometric: boolean) => {
+    if (newPin === null) return;
+    const chosen = newPin;
+    setNewPin(null);
+    if (enableBiometric) setBiometricEnabled(true);
+    finishUnlock(() => setPin(chosen));
   };
 
-  const topPadding = Math.max(insets.top, 24) + spacing[6];
+  const titles: Record<LockMode, string> = {
+    unlock: 'Enter your PIN',
+    setup: 'Create a PIN',
+    confirm: 'Enter it again',
+  };
+  const hints: Record<LockMode, string> = {
+    unlock: 'Your ledger is locked',
+    setup: 'You’ll use these 4 digits to open the app',
+    confirm: 'Type the same 4 digits to confirm',
+  };
 
   return (
-    <View style={[styles.screen, { paddingTop: topPadding }]}>
-      <StatusBar barStyle="light-content" backgroundColor={darkColors.background} translucent />
+    <Animated.View
+      style={[
+        styles.screen,
+        {
+          opacity: leave.interpolate({
+            inputRange: [0, 1],
+            outputRange: [1, 0],
+          }),
+          transform: [
+            {
+              scale: leave.interpolate({
+                inputRange: [0, 1],
+                outputRange: [1, 1.04],
+              }),
+            },
+          ],
+        },
+      ]}
+    >
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor={darkColors.background}
+        translucent
+      />
 
-      {/* Header Logo */}
-      <View style={styles.logoArea}>
-        <View style={styles.logoCircle}>
-          <Image source={require('../assets/logo.png')} style={{ width: 68, height: 68, borderRadius: 34 }} resizeMode="cover" />
+      <View style={[styles.hero, { paddingTop: insets.top + spacing[6] }]}>
+        {/* The highlighter stroke from the receipts */}
+        <View style={styles.stroke} pointerEvents="none">
+          {[0, 1, 2].map(i => (
+            <Text key={i} style={styles.strokeText} allowFontScaling={false}>
+              RB Co.
+            </Text>
+          ))}
         </View>
-        <Text style={styles.appName}>RB Co.</Text>
-        <Text style={styles.tagline}>Encrypted & Saved 100% Offline</Text>
+
+        <Appear y={16} style={styles.brand}>
+          <Image source={require('../assets/logo.png')} style={styles.logo} />
+          <Text style={styles.appName}>RB Co.</Text>
+        </Appear>
+
+        <View>
+          <Appear key={granted ? 'granted' : mode} x={24}>
+            <Text style={styles.title}>
+              {granted ? 'Unlocked' : titles[mode]}
+            </Text>
+          </Appear>
+          <Text
+            style={[styles.message, !!error && styles.messageError]}
+            accessibilityLiveRegion="polite"
+          >
+            {error || (granted ? 'Opening your ledger' : hints[mode])}
+          </Text>
+          <PinCells
+            count={granted ? PIN_LENGTH : pin.length}
+            state={granted ? 'granted' : error ? 'error' : 'normal'}
+            shake={shakeAnim}
+          />
+        </View>
       </View>
 
-      {syncing ? (
-        <View style={styles.syncContainer}>
-          <ActivityIndicator size="large" color={darkColors.primary} style={{ marginBottom: spacing[4] }} />
-          <Text style={styles.syncTitle}>Access Granted</Text>
-          <Text style={styles.syncSubtitle}>{syncStatus}</Text>
+      <Appear
+        y={motion.shift}
+        style={[
+          styles.panel,
+          { paddingBottom: Math.max(insets.bottom, 12) + spacing[4] },
+        ]}
+      >
+        <NumberPad
+          onDigit={handleDigit}
+          onBackspace={handleBackspace}
+          onBiometric={
+            mode === 'unlock' && biometricAvail && isBiometricEnabled
+              ? triggerBiometric
+              : undefined
+          }
+          disabled={busy || granted}
+        />
+      </Appear>
 
-          {/* Animated Gold Progress Bar */}
-          <View style={styles.progressBarTrack}>
-            <Animated.View
-              style={[
-                styles.progressBarFill,
-                {
-                  width: progressAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: ['0%', '100%'],
-                  }),
-                },
-              ]}
-            />
-          </View>
-        </View>
-      ) : (
-        <>
-          {/* Mode Title & Subtitle */}
-          <Text style={styles.title}>{titles[mode]}</Text>
-          <Text style={styles.subtitle}>{subtitles[mode]}</Text>
-
-          {/* PIN Dots */}
-          <PinDots count={pin.length} shake={shakeAnim} />
-
-          {/* Error Message */}
-          <View style={styles.errorArea}>
-            {error ? <Text style={styles.errorText}>{error}</Text> : null}
-          </View>
-
-          {loading && <ActivityIndicator color={darkColors.primary} style={styles.spinner} />}
-
-          {/* Number Pad */}
-          <NumberPad onKey={handleKey} disabled={loading} />
-
-          {/* Biometric Unlock Action Button */}
-          {mode === 'unlock' && biometricAvail && (
-            <TouchableOpacity
-              style={styles.bioBtn}
-              onPress={triggerBiometric}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.bioBtnIcon}>☝️</Text>
-              <Text style={styles.bioBtnText}>Use Fingerprint Unlock</Text>
-            </TouchableOpacity>
-          )}
-        </>
-      )}
-
-      {/* Fingerprint Setup Prompt Custom Modal */}
       <CustomModal
-        visible={showBioPrompt}
-        title="Fingerprint Unlock"
-        icon="☝️"
+        visible={newPin !== null}
+        title="Unlock with your fingerprint?"
+        icon="finger-print"
         variant="info"
-        message="Would you like to enable fingerprint unlock for quick access?"
-        confirmText="Enable"
-        cancelText="No Thanks"
-        onConfirm={() => {
-          setShowBioPrompt(false);
-          setBiometricEnabled(true);
-        }}
-        onCancel={() => setShowBioPrompt(false)}
+        message="Open the app without typing your PIN. You can change this later in Settings."
+        confirmText="Turn on"
+        cancelText="Not now"
+        onConfirm={() => finishSetup(true)}
+        onCancel={() => finishSetup(false)}
       />
-    </View>
+    </Animated.View>
   );
 }
 
-// ── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
-  screen: {
+  screen: { flex: 1, backgroundColor: darkColors.background },
+  hero: {
     flex: 1,
-    backgroundColor: darkColors.background,
-    alignItems: 'center',
-    paddingTop: spacing[10],
+    justifyContent: 'space-between',
     paddingHorizontal: spacing[6],
-  },
-  logoArea: {
-    alignItems: 'center',
-    marginBottom: spacing[6],
-    gap: spacing[1],
-  },
-  logoCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: darkColors.surfaceVariant,
-    borderWidth: 1.5,
-    borderColor: darkColors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing[2],
-    ...shadow.md,
-  },
-  logoEmoji: { fontSize: 32 },
-  appName: {
-    ...typography.h1,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-    letterSpacing: 0.5,
-  },
-  tagline: {
-    ...typography.bodySmall,
-    color: darkColors.textDisabled,
-  },
-  title: {
-    ...typography.h2,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.semibold,
-    marginBottom: spacing[1],
-  },
-  subtitle: {
-    ...typography.bodySmall,
-    color: darkColors.textSecondary,
-    textAlign: 'center',
-    marginBottom: spacing[5],
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    gap: spacing[4],
-    marginBottom: spacing[2],
-  },
-  dot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 2,
-    borderColor: darkColors.border,
-    backgroundColor: 'transparent',
-  },
-  dotFilled: {
-    backgroundColor: darkColors.primary,
-    borderColor: darkColors.primary,
-    shadowColor: darkColors.primary,
-    shadowOpacity: 0.5,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  errorArea: { height: 24, justifyContent: 'center' },
-  errorText: {
-    ...typography.labelSmall,
-    color: darkColors.error,
-    fontWeight: fontWeight.medium,
-    textAlign: 'center',
-  },
-  spinner: { marginBottom: spacing[2] },
-  pad: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    width: 280,
-    gap: spacing[3],
-    justifyContent: 'center',
-    marginTop: spacing[3],
-  },
-  padKey: {
-    width: 78,
-    height: 78,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  padKeyBtn: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    backgroundColor: darkColors.surface,
-    borderWidth: 1,
-    borderColor: darkColors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadow.sm,
-  },
-  padKeyDisabled: { opacity: 0.5 },
-  padKeyText: {
-    ...typography.h2,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.medium,
-  },
-  padKeyTextBackspace: {
-    fontSize: 22,
-    color: darkColors.textSecondary,
-  },
-  bioBtn: {
-    marginTop: spacing[6],
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing[2],
-    paddingVertical: spacing[3],
-    paddingHorizontal: spacing[5],
-    borderRadius: radius.full,
-    backgroundColor: darkColors.surfaceVariant,
-    borderWidth: 1,
-    borderColor: darkColors.primary,
-  },
-  bioBtnIcon: { fontSize: 20 },
-  bioBtnText: {
-    ...typography.labelMedium,
-    color: darkColors.primary,
-    fontWeight: fontWeight.semibold,
-  },
-  // Syncing / Loading Overlay
-  syncContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: spacing[8],
-    paddingHorizontal: spacing[4],
-    width: '100%',
-  },
-  syncTitle: {
-    ...typography.h3,
-    color: darkColors.textPrimary,
-    fontWeight: fontWeight.bold,
-    marginBottom: spacing[1],
-  },
-  syncSubtitle: {
-    ...typography.bodyMedium,
-    color: darkColors.textSecondary,
-    textAlign: 'center',
-    marginBottom: spacing[6],
-  },
-  progressBarTrack: {
-    width: '80%',
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: darkColors.surfaceVariant,
+    paddingBottom: spacing[8],
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: darkColors.border,
   },
-  progressBarFill: {
-    height: '100%',
+  stroke: {
+    position: 'absolute',
+    top: '34%',
+    left: '-30%',
+    width: '160%',
+    height: 92,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    backgroundColor: 'rgba(91, 124, 255, 0.13)',
+    transform: [{ rotate: '-24deg' }],
+  },
+  strokeText: {
+    fontSize: 56,
+    lineHeight: 70,
+    letterSpacing: -1,
+    fontWeight: fontWeight.bold,
+    color: 'rgba(143, 168, 255, 0.13)',
+  },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: spacing[3] },
+  logo: { width: 52, height: 52, borderRadius: 16 },
+  appName: {
+    ...typography.h2,
+    fontWeight: fontWeight.bold,
+    color: darkColors.textPrimary,
+  },
+
+  title: { ...typography.displaySmall, color: darkColors.textPrimary },
+  message: {
+    ...typography.bodyMedium,
+    minHeight: 22,
+    marginTop: spacing[1],
+    color: darkColors.textSecondary,
+  },
+  messageError: { color: darkColors.over, fontWeight: fontWeight.medium },
+  cells: { flexDirection: 'row', gap: spacing[3], marginTop: spacing[5] },
+  cell: {
+    flex: 1,
+    height: 62,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.lg,
+    borderWidth: 1.5,
+    borderColor: darkColors.border,
+    backgroundColor: palette.gray850,
+  },
+  cellNext: { borderColor: darkColors.accentText },
+  cellError: { borderColor: darkColors.over },
+  cellGranted: { borderColor: darkColors.paid },
+  dot: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
     backgroundColor: darkColors.primary,
-    borderRadius: 3,
+  },
+  dotGranted: { backgroundColor: darkColors.paid },
+
+  panel: {
+    paddingTop: spacing[5],
+    paddingHorizontal: spacing[5],
+    borderTopLeftRadius: radius['2xl'],
+    borderTopRightRadius: radius['2xl'],
+    backgroundColor: palette.gray850,
+  },
+  pad: { gap: spacing[3] },
+  padRow: { flexDirection: 'row', gap: spacing[3] },
+  key: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.lg,
+  },
+  digitKey: { backgroundColor: '#2A2A2A' },
+  bioKey: { backgroundColor: darkColors.accentTint },
+  digit: {
+    fontSize: 27,
+    fontWeight: fontWeight.medium,
+    color: darkColors.textPrimary,
   },
 });
