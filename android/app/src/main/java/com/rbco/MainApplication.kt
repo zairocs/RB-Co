@@ -1,4 +1,4 @@
-package com.offlineledger
+package com.rbco
 
 import android.app.Application
 import com.facebook.react.PackageList

@@ -1,5 +1,5 @@
 /**
- * OfflineLedger — Root Application (Final)
+ * RB Co. — Root Application (Final)
  * Bootstraps: i18n → GestureHandler → SafeArea → Paper → NavigationContainer → RootNavigator
  * Phase 9: AppState listener → auto-locks app on background
  * Phase 10: i18next initialized as a side-effect import

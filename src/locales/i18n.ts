@@ -1,4 +1,4 @@
-// OfflineLedger — i18next Initialization (Phase 10)
+// RB Co. — i18next Initialization (Phase 10)
 // Import this file once (in App.tsx) as a side-effect before rendering.
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';

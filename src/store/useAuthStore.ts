@@ -1,4 +1,4 @@
-// OfflineLedger — Auth Store (Phase 9)
+// RB Co. — Auth Store (Phase 9)
 // PIN + biometric lock state backed by MMKV (synchronous) and Zustand.
 import { create } from 'zustand';
 import { storage, StorageKeys } from '../utils/storage';

@@ -1,4 +1,4 @@
-// OfflineLedger — Add / Edit User Screen
+// RB Co. — Add / Edit User Screen
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   Alert,

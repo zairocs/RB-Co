@@ -1,4 +1,4 @@
-// OfflineLedger — ReceiptPaper: the receipt itself, in black ink on white paper.
+// RB Co. — ReceiptPaper: the receipt itself, in black ink on white paper.
 // This exact view is what gets shared as a picture, so everything on it must stand alone.
 // It goes to the client: it covers this one payment only, never the total, what is left, or
 // whether they are over it.

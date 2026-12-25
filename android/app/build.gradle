@@ -86,8 +86,9 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace "com.offlineledger"
+    namespace "com.rbco"
     defaultConfig {
+        // Keep the old id: a new one installs as a separate app, without the existing data
         applicationId "com.offlineledger"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion

@@ -1,4 +1,4 @@
-// OfflineLedger — General notes: a full-screen notepad that isn't tied to any client
+// RB Co. — General notes: a full-screen notepad that isn't tied to any client
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   ActivityIndicator,

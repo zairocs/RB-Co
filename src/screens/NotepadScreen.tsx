@@ -1,4 +1,4 @@
-// OfflineLedger — Notepad Screen
+// RB Co. — Notepad Screen
 // Per-client freeform notepad that saves itself 500ms after typing stops.
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {

@@ -1,4 +1,4 @@
-// OfflineLedger Design System — Color Tokens
+// RB Co. Design System — Color Tokens
 // Black and white, plus three ledger inks that each mean one thing:
 // blue = do this / selected, green = paid, red = over the limit or deleting
 

@@ -1,4 +1,4 @@
-// OfflineLedger — Documents Screen
+// RB Co. — Documents Screen
 // Two-column grid of a client's document photos, with a zoomable viewer.
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {

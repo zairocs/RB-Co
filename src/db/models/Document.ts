@@ -1,4 +1,4 @@
-// OfflineLedger — Document Model (image attachments per user)
+// RB Co. — Document Model (image attachments per user)
 import { Model } from '@nozbe/watermelondb';
 import { field, date, readonly, text, relation, writer } from '@nozbe/watermelondb/decorators';
 import { User } from './User';

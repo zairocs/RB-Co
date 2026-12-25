@@ -1,4 +1,4 @@
-// OfflineLedger — Theme Store (Zustand + MMKV)
+// RB Co. — Theme Store (Zustand + MMKV)
 import { create } from 'zustand';
 import { storage, StorageKeys } from '../utils/storage';
 

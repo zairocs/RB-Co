@@ -1,4 +1,4 @@
-// OfflineLedger — Avatar: client photo or initials, with full-screen preview
+// RB Co. — Avatar: client photo or initials, with full-screen preview
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,

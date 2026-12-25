@@ -1,4 +1,4 @@
-// OfflineLedger — WatermelonDB Schema v1
+// RB Co. — WatermelonDB Schema v1
 import { appSchema, tableSchema } from '@nozbe/watermelondb';
 
 export const schema = appSchema({

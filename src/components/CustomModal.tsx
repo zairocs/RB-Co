@@ -1,4 +1,4 @@
-// OfflineLedger — CustomModal: confirmations and alerts
+// RB Co. — CustomModal: confirmations and alerts
 import React, { useEffect, useRef } from 'react';
 import {
   Animated,

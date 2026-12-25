@@ -1,4 +1,4 @@
-// OfflineLedger — WatermelonDB Database Singleton
+// RB Co. — WatermelonDB Database Singleton
 import { Database } from '@nozbe/watermelondb';
 import SQLiteAdapter from '@nozbe/watermelondb/adapters/sqlite';
 import { Platform } from 'react-native';
@@ -10,6 +10,7 @@ import { AdvanceEntry } from './models/AdvanceEntry';
 
 const adapter = new SQLiteAdapter({
   schema,
+  // Keep the old name: a new one would open an empty database
   dbName: 'offlineledger',
   jsi: Platform.OS === 'ios',
   onSetUpError: error => {

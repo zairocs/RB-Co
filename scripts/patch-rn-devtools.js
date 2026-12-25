@@ -1,4 +1,4 @@
-// OfflineLedger — Windows DevTools workaround
+// RB Co. — Windows DevTools workaround
 // RN 0.85/0.86's Electron debugger-shell often opens a blank white window on Windows.
 // Force Metro to open DevTools in Chrome/Edge instead, and allow GET /open-debugger.
 const fs = require('fs');

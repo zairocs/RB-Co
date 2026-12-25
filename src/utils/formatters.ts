@@ -1,4 +1,4 @@
-// OfflineLedger — Helper formatters & validators
+// RB Co. — Helper formatters & validators
 
 /** Extracts up to 2 initials from a full name */
 export function getInitials(name: string): string {

@@ -1,4 +1,4 @@
-// OfflineLedger — How much of a view the keyboard covers, in dp (0 when it is closed).
+// RB Co. — How much of a view the keyboard covers, in dp (0 when it is closed).
 // Measured on screen, so it is right whether or not Android resizes the window.
 import { RefObject, useEffect, useState } from 'react';
 import { Keyboard, Platform, View } from 'react-native';

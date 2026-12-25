@@ -1,4 +1,4 @@
-// OfflineLedger — Button, IconButton and floating action button
+// RB Co. — Button, IconButton and floating action button
 import React from 'react';
 import { ActivityIndicator, StyleProp, StyleSheet, Text, ViewStyle } from 'react-native';
 import { darkColors, palette } from '../../theme/colors';

@@ -1,4 +1,4 @@
-// OfflineLedger Design System — Typography Tokens
+// RB Co. Design System — Typography Tokens
 import { StyleSheet, Platform } from 'react-native';
 
 // Font families — use system fonts that ship on Android

@@ -1,4 +1,4 @@
-// OfflineLedger — Note Model (per-user freeform notepad)
+// RB Co. — Note Model (per-user freeform notepad)
 import { Model } from '@nozbe/watermelondb';
 import { date, readonly, text, relation, writer } from '@nozbe/watermelondb/decorators';
 import { User } from './User';

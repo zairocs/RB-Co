@@ -1,4 +1,4 @@
-package com.offlineledger
+package com.rbco
 
 import android.content.ClipData
 import android.content.Intent

@@ -1,4 +1,4 @@
-// OfflineLedger — User Detail Screen
+// RB Co. — User Detail Screen
 // One client: Profile | Documents | Notes | Balance | Receipts
 import React, {
   useState,

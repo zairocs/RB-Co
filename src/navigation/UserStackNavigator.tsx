@@ -1,4 +1,4 @@
-// OfflineLedger — User Stack Navigator
+// RB Co. — User Stack Navigator
 // Handles the navigation stack inside the Users tab
 import React from 'react';
 import { Animated, StyleSheet, View } from 'react-native';

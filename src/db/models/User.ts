@@ -1,4 +1,4 @@
-// OfflineLedger — User Model
+// RB Co. — User Model
 import { Model, Q } from '@nozbe/watermelondb';
 import { field, date, readonly, text, writer } from '@nozbe/watermelondb/decorators';
 import type { Document } from './Document';

@@ -1,4 +1,4 @@
-// OfflineLedger — Image Picker Hook
+// RB Co. — Image Picker Hook
 // Wraps react-native-image-picker, handles permissions, and copies images
 // to app-private storage.
 import { useCallback } from 'react';

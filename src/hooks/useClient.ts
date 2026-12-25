@@ -1,4 +1,4 @@
-// OfflineLedger — Live client record
+// RB Co. — Live client record
 // WatermelonDB emits the same model instance after an update, which React would treat
 // as "no change". Wrapping it in a new object makes edits show up straight away.
 import { useEffect, useState } from 'react';

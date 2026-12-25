@@ -1,4 +1,4 @@
-// OfflineLedger — File Storage Utility
+// RB Co. — File Storage Utility
 // Copies any URI (camera or gallery) into app-private storage.
 // The original source is NEVER stored — only the private copy path survives.
 import RNFS from 'react-native-fs';

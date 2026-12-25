@@ -1,4 +1,4 @@
-// OfflineLedger — Receipts Screen
+// RB Co. — Receipts Screen
 // Read-only record of payments: tap one to view or share its receipt.
 // Payments themselves are recorded and deleted in the Balance tab.
 import React, { useState, useEffect, useMemo, useRef } from 'react';

@@ -1,4 +1,4 @@
-// OfflineLedger — BalanceCard: white paper slip showing what is left to pay
+// RB Co. — BalanceCard: white paper slip showing what is left to pay
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { PaidBar } from './PaidBar';

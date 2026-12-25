@@ -1,4 +1,4 @@
-// OfflineLedger — Settings Screen
+// RB Co. — Settings Screen
 // Backup/restore, PIN management, Fingerprint setup, and App Info.
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
@@ -336,7 +336,7 @@ export function SettingsScreen() {
 
       <View style={styles.footer}>
         <Image source={require('../assets/logo.png')} style={styles.footerLogo} />
-        <Text style={styles.footerBrand}>OfflineLedger 1.0.5</Text>
+        <Text style={styles.footerBrand}>RB Co. 1.0.5</Text>
         <Text style={styles.footerText}>Engineered by CORE TECH AI Team</Text>
         <Text style={styles.footerText}>
           © {new Date().getFullYear()} CORE TECH. All rights reserved.
@@ -391,7 +391,7 @@ export function SettingsScreen() {
                 title: 'Restart the App',
                 message:
                   e?.message ??
-                  'Please close OfflineLedger from Recents, then open it again to load the restored data.',
+                  'Please close RB Co. from Recents, then open it again to load the restored data.',
                 variant: 'info',
               });
             }

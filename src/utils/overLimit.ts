@@ -1,4 +1,4 @@
-// OfflineLedger — Which payments went over the agreed total
+// RB Co. — Which payments went over the agreed total
 interface Payment {
   id: string;
   amount: number;

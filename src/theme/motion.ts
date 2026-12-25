@@ -1,4 +1,4 @@
-// OfflineLedger — Motion: one timing, curve and distance for everything that moves on screen.
+// RB Co. — Motion: one timing, curve and distance for everything that moves on screen.
 // Pages, tabs, panels and dialogs all use these, so the app feels like one piece.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Animated, Easing } from 'react-native';

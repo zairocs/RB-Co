@@ -1,4 +1,4 @@
-// OfflineLedger — Permissions Hook (Phase 7)
+// RB Co. — Permissions Hook (Phase 7)
 // Wraps react-native-permissions for Camera + Media Images (Android 13+).
 // react-native-image-picker handles permissions internally, but explicit pre-checks
 // give us a consistent experience with a rationale dialog before the OS prompt.
@@ -43,7 +43,7 @@ async function checkAndRequest(permission: Permission): Promise<PermissionResult
 function showBlockedAlert(permissionName: string) {
   Alert.alert(
     `${permissionName} Permission Required`,
-    `OfflineLedger needs ${permissionName.toLowerCase()} access to work properly. ` +
+    `RB Co. needs ${permissionName.toLowerCase()} access to work properly. ` +
       'Please enable it in the app settings.',
     [
       { text: 'Not Now', style: 'cancel' },

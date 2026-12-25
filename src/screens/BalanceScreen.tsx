@@ -1,4 +1,4 @@
-// OfflineLedger — Balance / Ledger Screen
+// RB Co. — Balance / Ledger Screen
 // Per-client ledger: what is left to pay, and every advance taken from it.
 import React, {
   useEffect,

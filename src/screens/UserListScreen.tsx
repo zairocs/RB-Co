@@ -1,4 +1,4 @@
-// OfflineLedger — User List Screen: every client, searchable
+// RB Co. — User List Screen: every client, searchable
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   ActivityIndicator,

@@ -1,4 +1,4 @@
-// OfflineLedger — EmptyState: what a list shows before it has anything in it
+// RB Co. — EmptyState: what a list shows before it has anything in it
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { darkColors } from '../../theme/colors';

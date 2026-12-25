@@ -1,4 +1,4 @@
-// OfflineLedger — Panes: swaps tab content the way pages change, old one out as new one comes in
+// RB Co. — Panes: swaps tab content the way pages change, old one out as new one comes in
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { glide, motion } from '../../theme/motion';

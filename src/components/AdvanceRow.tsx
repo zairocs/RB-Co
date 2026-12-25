@@ -1,4 +1,4 @@
-// OfflineLedger — AdvanceRow: one ledger line. What and when on the left, how much on the right.
+// RB Co. — AdvanceRow: one ledger line. What and when on the left, how much on the right.
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Icon, IconButton, Tap } from './ui';

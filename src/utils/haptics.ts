@@ -1,4 +1,4 @@
-// OfflineLedger — Haptic feedback
+// RB Co. — Haptic feedback
 // Thin wrapper over the platform haptic effects in HapticsModule.kt. Follows the
 // phone's own touch-feedback setting and does nothing where the module is missing.
 import { NativeModules } from 'react-native';

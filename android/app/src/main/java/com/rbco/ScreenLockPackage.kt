@@ -1,4 +1,4 @@
-package com.offlineledger
+package com.rbco
 
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule

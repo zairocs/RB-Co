@@ -1,4 +1,4 @@
-// OfflineLedger — MMKV Storage Singleton
+// RB Co. — MMKV Storage Singleton
 // Lazy instance initialization to prevent top-level module load crashes in React Native JSI
 import { createMMKV, MMKV } from 'react-native-mmkv';
 
@@ -7,6 +7,7 @@ let _storageInstance: MMKV | null = null;
 export function getStorage(): MMKV | null {
   if (!_storageInstance) {
     try {
+      // Keep the old id: a new one would lose the saved PIN and settings
       _storageInstance = createMMKV({ id: 'offlineledger-storage' });
     } catch (e) {
       console.warn('[MMKV] Storage instantiation error:', e);

@@ -1,4 +1,4 @@
-// OfflineLedger — Backup & Restore
+// RB Co. — Backup & Restore
 // Records are dumped through WatermelonDB (ledger.json) so WAL/lock issues cannot
 // produce an empty ZIP. SQLite files are copied only as a sidecar for older ZIPs.
 import RNFS from 'react-native-fs';
@@ -424,7 +424,7 @@ export async function exportBackup(): Promise<string> {
     );
     await copyMediaForBackup(TEMP_BACKUP_DIR);
 
-    const fileName = `OfflineLedger_backup_${timestamp()}.zip`;
+    const fileName = `RB-Co_backup_${timestamp()}.zip`;
     const primaryZipPath = `${RNFS.CachesDirectoryPath}/${fileName}`;
 
     if (await RNFS.exists(primaryZipPath)) {
@@ -513,7 +513,7 @@ export async function restoreBackup(): Promise<RestoreBackupResult> {
       files: [
         {
           uri: result.uri,
-          fileName: pickedName || `offlineledger_restore_${Date.now()}.zip`,
+          fileName: pickedName || `rb-co_restore_${Date.now()}.zip`,
         },
       ],
       destination: 'cachesDirectory',
@@ -583,7 +583,7 @@ export async function restoreBackup(): Promise<RestoreBackupResult> {
       }
       if (message.toLowerCase().includes('unzip') || message.toLowerCase().includes('archive')) {
         throw new Error(
-          'Could not read that file as a ZIP backup. Please pick an OfflineLedger backup ZIP.',
+          'Could not read that file as a ZIP backup. Please pick an RB Co. backup ZIP.',
         );
       }
       throw err;

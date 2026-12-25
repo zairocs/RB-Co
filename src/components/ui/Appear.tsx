@@ -1,4 +1,4 @@
-// OfflineLedger — Appear: fades and drifts its content in when it mounts.
+// RB Co. — Appear: fades and drifts its content in when it mounts.
 // Give it a new `key` to replay it when the content is swapped.
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleProp, ViewStyle } from 'react-native';

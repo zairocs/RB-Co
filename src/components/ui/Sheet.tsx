@@ -1,4 +1,4 @@
-// OfflineLedger — Sheet: bottom panel used by every form, picker and receipt
+// RB Co. — Sheet: bottom panel used by every form, picker and receipt
 import React, { useEffect, useRef } from 'react';
 import {
   Animated,

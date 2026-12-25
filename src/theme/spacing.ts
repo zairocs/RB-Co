@@ -1,4 +1,4 @@
-// OfflineLedger Design System — Spacing & Layout Tokens
+// RB Co. Design System — Spacing & Layout Tokens
 
 export const spacing = {
   0:   0,

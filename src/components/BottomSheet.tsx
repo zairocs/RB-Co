@@ -1,4 +1,4 @@
-// OfflineLedger — BottomSheet: a Sheet that offers a short list of actions
+// RB Co. — BottomSheet: a Sheet that offers a short list of actions
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Icon, Sheet, Tap } from './ui';

@@ -1,4 +1,4 @@
-// OfflineLedger — Tap: the one pressable used everywhere (press scale + haptic)
+// RB Co. — Tap: the one pressable used everywhere (press scale + haptic)
 import React, { useRef } from 'react';
 import {
   Animated,

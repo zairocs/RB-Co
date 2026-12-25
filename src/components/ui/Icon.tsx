@@ -1,4 +1,4 @@
-// OfflineLedger — Icon (single icon family for the whole app)
+// RB Co. — Icon (single icon family for the whole app)
 import React from 'react';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { darkColors } from '../../theme/colors';

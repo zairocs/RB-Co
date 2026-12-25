@@ -1,4 +1,4 @@
-// OfflineLedger — Lock Screen: PIN pad and fingerprint unlock
+// RB Co. — Lock Screen: PIN pad and fingerprint unlock
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Animated,

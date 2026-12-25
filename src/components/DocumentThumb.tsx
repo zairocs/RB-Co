@@ -1,4 +1,4 @@
-// OfflineLedger — DocumentThumb: one tile in the two-column documents grid
+// RB Co. — DocumentThumb: one tile in the two-column documents grid
 import React, { useState } from 'react';
 import {
   ActivityIndicator,

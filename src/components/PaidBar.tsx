@@ -1,4 +1,4 @@
-// OfflineLedger — PaidBar: how much of the total is paid, with a red stretch for what went over it
+// RB Co. — PaidBar: how much of the total is paid, with a red stretch for what went over it
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { palette } from '../theme/colors';

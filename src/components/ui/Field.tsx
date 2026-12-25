@@ -1,4 +1,4 @@
-// OfflineLedger — Field: labelled text input with focus, hint and inline error
+// RB Co. — Field: labelled text input with focus, hint and inline error
 import React, { forwardRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
 import { darkColors } from '../../theme/colors';

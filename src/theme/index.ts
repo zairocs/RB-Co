@@ -1,4 +1,4 @@
-// OfflineLedger — Theme index
+// RB Co. — Theme index
 // Central export for react-native-paper MD3 theme + our custom tokens
 
 import { MD3DarkTheme, MD3LightTheme } from 'react-native-paper';

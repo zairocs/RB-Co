@@ -1,4 +1,4 @@
-package com.offlineledger
+package com.rbco
 
 import android.os.Build
 import android.view.HapticFeedbackConstants

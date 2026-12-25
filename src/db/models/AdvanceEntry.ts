@@ -1,4 +1,4 @@
-// OfflineLedger — AdvanceEntry Model (financial ledger entries)
+// RB Co. — AdvanceEntry Model (financial ledger entries)
 import { Model } from '@nozbe/watermelondb';
 import { field, date, readonly, text, relation } from '@nozbe/watermelondb/decorators';
 import { User } from './User';

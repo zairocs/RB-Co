@@ -1,4 +1,4 @@
-// OfflineLedger — Root Navigator with a floating tab bar
+// RB Co. — Root Navigator with a floating tab bar
 import React, { useEffect, useRef, useState } from 'react';
 import {
   createBottomTabNavigator,

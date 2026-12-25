@@ -1,4 +1,4 @@
-// OfflineLedger — Share a receipt as a picture
+// RB Co. — Share a receipt as a picture
 import { RefObject } from 'react';
 import { findNodeHandle, NativeModules, View } from 'react-native';
 
