@@ -7,13 +7,26 @@ import { Q } from '@nozbe/watermelondb';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { advancesCollection } from '../db';
 import { AdvanceEntry } from '../db/models/AdvanceEntry';
-import { Appear, Button, EmptyState, Icon, Sheet, Tap } from '../components/ui';
+import {
+  Appear,
+  Button,
+  EmptyState,
+  Icon,
+  SearchBar,
+  Sheet,
+  Tap,
+} from '../components/ui';
 import { Receipt, ReceiptPaper } from '../components/ReceiptPaper';
 import { useClient } from '../hooks/useClient';
 import { darkColors } from '../theme/colors';
 import { typography, fontWeight } from '../theme/typography';
 import { radius, spacing } from '../theme/spacing';
-import { formatDate, formatCurrency, receiptNumber } from '../utils/formatters';
+import {
+  formatDate,
+  formatCurrency,
+  matchesReceipt,
+  receiptNumber,
+} from '../utils/formatters';
 import { haptic } from '../utils/haptics';
 import { overLimitAmounts } from '../utils/overLimit';
 import { shareReceiptImage } from '../utils/shareReceipt';
@@ -30,6 +43,7 @@ export function ReceiptsScreen({ userId }: ReceiptsScreenProps) {
   const [advances, setAdvances] = useState<AdvanceEntry[]>([]);
   // Nothing is drawn until the records are in, so a wrong figure never flashes up
   const [loaded, setLoaded] = useState(false);
+  const [query, setQuery] = useState('');
   // Kept while the sheet fades out, so it never flashes empty
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
@@ -50,6 +64,11 @@ export function ReceiptsScreen({ userId }: ReceiptsScreenProps) {
   const overBy = useMemo(
     () => overLimitAmounts(advances, user?.totalBalance ?? 0),
     [advances, user?.totalBalance],
+  );
+
+  const shown = useMemo(
+    () => advances.filter(a => matchesReceipt(query, receiptNumber(a.createdAt))),
+    [advances, query],
   );
 
   const openReceipt = (entry: AdvanceEntry) => {
@@ -80,8 +99,19 @@ export function ReceiptsScreen({ userId }: ReceiptsScreenProps) {
     <View style={styles.screen}>
       {loaded && user && (
         <Appear style={styles.screen}>
+          {advances.length > 0 && (
+            <SearchBar
+              label="Search receipts by ID"
+              placeholder="Search by receipt ID"
+              value={query}
+              onChangeText={setQuery}
+              style={styles.search}
+            />
+          )}
           <FlatList
-            data={advances}
+            data={shown}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             keyExtractor={keyExtractor}
             contentContainerStyle={[
               styles.listContent,
@@ -89,11 +119,19 @@ export function ReceiptsScreen({ userId }: ReceiptsScreenProps) {
             ]}
             showsVerticalScrollIndicator={false}
             ListEmptyComponent={
-              <EmptyState
-                icon="receipt-outline"
-                title="No receipts yet"
-                hint="Payments you record in the Balance tab show up here, ready to view or share."
-              />
+              advances.length > 0 ? (
+                <EmptyState
+                  icon="search"
+                  title="No matching receipts"
+                  hint="Check the ID. It's the number after REC- on the receipt."
+                />
+              ) : (
+                <EmptyState
+                  icon="receipt-outline"
+                  title="No receipts yet"
+                  hint="Payments you record in the Balance tab show up here, ready to view or share."
+                />
+              )
             }
             extraData={overBy}
             renderItem={({ item }) => (
@@ -163,6 +201,7 @@ function PaymentBadge({ over }: { over: boolean }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: darkColors.background },
+  search: { marginHorizontal: spacing[4], marginTop: spacing[4] },
   listContent: { flexGrow: 1, paddingTop: spacing[4] },
   row: {
     flexDirection: 'row',

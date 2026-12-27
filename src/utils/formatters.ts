@@ -40,6 +40,12 @@ export function receiptNumber(date: Date | number): string {
   return `REC-${new Date(date).getTime().toString().slice(-6)}`;
 }
 
+/** Whether a search such as "123456", "REC-123456" or "1234" matches a receipt number */
+export function matchesReceipt(query: string, number: string): boolean {
+  const id = query.trim().replace(/^(rec|inv)[\s-]*/i, '');
+  return number.replace('REC-', '').includes(id);
+}
+
 /** Format a currency amount as a readable string */
 export function formatCurrency(amount: number): string {
   return amount.toLocaleString('en-PK', {

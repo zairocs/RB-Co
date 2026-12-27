@@ -39,18 +39,20 @@ interface DocumentsScreenProps {
   userId: string;
 }
 
-// ── Name the new document ───────────────────────────────────────────────────
+// ── Name the new documents ───────────────────────────────────────────────────
 
 interface TitleSheetProps {
   visible: boolean;
+  count: number;
   saving: boolean;
   onSave: (title: string) => void;
   onCancel: () => void;
 }
 
-function TitleSheet({ visible, saving, onSave, onCancel }: TitleSheetProps) {
+function TitleSheet({ visible, count, saving, onSave, onCancel }: TitleSheetProps) {
   const [title, setTitle] = useState('');
   const titleRef = useRef<TextInput>(null);
+  const several = count > 1;
 
   useEffect(() => {
     if (visible) setTitle('');
@@ -64,20 +66,21 @@ function TitleSheet({ visible, saving, onSave, onCancel }: TitleSheetProps) {
     <Sheet
       visible={visible}
       onClose={onCancel}
-      title="Name this document"
+      title={several ? `Name these ${count} documents` : 'Name this document'}
       initialFocus={titleRef}
     >
       <Field
         label="Title (optional)"
         onChangeText={setTitle}
-        placeholder="CNIC front"
+        placeholder={several ? 'CNIC' : 'CNIC front'}
+        hint={several ? 'Each one gets a number after the title.' : undefined}
         ref={titleRef}
         maxLength={60}
         returnKeyType="done"
         onSubmitEditing={handleSave}
       />
       <Button
-        label="Save document"
+        label={several ? `Save ${count} documents` : 'Save document'}
         onPress={handleSave}
         loading={saving}
         feedback={null}
@@ -98,7 +101,7 @@ export function DocumentsScreen({ userId }: DocumentsScreenProps) {
   const [loaded, setLoaded] = useState(false);
   const [sheetVisible, setSheetVisible] = useState(false);
   const [titleVisible, setTitleVisible] = useState(false);
-  const [pendingImagePath, setPendingPath] = useState('');
+  const [pendingPaths, setPendingPaths] = useState<string[]>([]);
   const [viewerVisible, setViewerVisible] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -119,8 +122,9 @@ export function DocumentsScreen({ userId }: DocumentsScreenProps) {
   // Picker copies to private storage, then we ask for a title
   const { pickFromCamera, pickFromGallery } = useImagePicker({
     subDir: `docs/${userId}`,
-    onSuccess: privatePath => {
-      setPendingPath(privatePath);
+    multiple: true,
+    onSuccess: privatePaths => {
+      setPendingPaths(privatePaths);
       setTitleVisible(true);
     },
     onError: msg => Alert.alert('Could not add the photo', msg),
@@ -128,18 +132,25 @@ export function DocumentsScreen({ userId }: DocumentsScreenProps) {
 
   const handleSaveDocument = useCallback(
     async (title: string) => {
-      if (!pendingImagePath) return;
+      if (pendingPaths.length === 0) return;
       setSaving(true);
       try {
         await database.write(async () => {
-          await documentsCollection.create(record => {
-            record.userId = userId;
-            record.title = title;
-            record.imagePath = pendingImagePath;
-          });
+          // One batch, so either every document is saved or none is
+          await database.batch(
+            pendingPaths.map((path, i) =>
+              documentsCollection.prepareCreate(record => {
+                record.userId = userId;
+                record.title =
+                  pendingPaths.length > 1 ? `${title} ${i + 1}` : title;
+                record.imagePath = path;
+              }),
+            ),
+          );
         });
         haptic('success');
-        setPendingPath('');
+        // Forgotten first: closing the sheet deletes whatever is still pending
+        setPendingPaths([]);
         setTitleVisible(false);
       } catch (err: any) {
         haptic('error');
@@ -148,18 +159,16 @@ export function DocumentsScreen({ userId }: DocumentsScreenProps) {
         setSaving(false);
       }
     },
-    [pendingImagePath, userId],
+    [pendingPaths, userId],
   );
 
-  // Cancelling the title also removes the file that was already copied
+  // Cancelling the title also removes the files that were already copied
   const handleCancelTitle = useCallback(async () => {
     if (saving) return;
     setTitleVisible(false);
-    if (pendingImagePath) {
-      await deletePrivateFile(pendingImagePath);
-      setPendingPath('');
-    }
-  }, [pendingImagePath, saving]);
+    setPendingPaths([]);
+    await Promise.all(pendingPaths.map(deletePrivateFile));
+  }, [pendingPaths, saving]);
 
   const handleDocPress = useCallback(
     (doc: Document) => {
@@ -267,6 +276,7 @@ export function DocumentsScreen({ userId }: DocumentsScreenProps) {
 
       <TitleSheet
         visible={titleVisible}
+        count={pendingPaths.length}
         saving={saving}
         onSave={handleSaveDocument}
         onCancel={handleCancelTitle}

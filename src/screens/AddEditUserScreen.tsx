@@ -122,7 +122,7 @@ export function AddEditUserScreen() {
 
   const { pickFromCamera, pickFromGallery } = useImagePicker({
     subDir: 'avatars',
-    onSuccess: path => setForm(prev => ({ ...prev, avatarPath: path })),
+    onSuccess: ([path]) => setForm(prev => ({ ...prev, avatarPath: path })),
     onError: msg => Alert.alert('Could not add the photo', msg),
   });
 

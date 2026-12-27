@@ -9,7 +9,6 @@ import {
   ListRenderItem,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -24,6 +23,7 @@ import {
   Fab,
   Icon,
   IconButton,
+  SearchBar,
   Tap,
 } from '../components/ui';
 import { User } from '../db/models/User';
@@ -233,30 +233,12 @@ export function UserListScreen() {
           {total > 0 && <Text style={styles.count}>{countLabel}</Text>}
         </View>
 
-        <View style={styles.searchBar}>
-          <Icon name="search" size={19} color={darkColors.textSecondary} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search name, phone or CNIC"
-            placeholderTextColor={darkColors.textSecondary}
-            accessibilityLabel="Search clients"
-            value={query}
-            onChangeText={setQuery}
-            returnKeyType="search"
-            autoCapitalize="none"
-            autoCorrect={false}
-            cursorColor={darkColors.primary}
-            selectionColor={darkColors.textSecondary}
-          />
-          {query.length > 0 && (
-            <IconButton
-              icon="close"
-              label="Clear search"
-              size={32}
-              onPress={() => setQuery('')}
-            />
-          )}
-        </View>
+        <SearchBar
+          label="Search clients"
+          placeholder="Search name, phone or CNIC"
+          value={query}
+          onChangeText={setQuery}
+        />
       </View>
 
       <FlatList
@@ -365,23 +347,6 @@ const styles = StyleSheet.create({
     ...typography.bodyMedium,
     color: darkColors.textSecondary,
     fontVariant: ['tabular-nums'],
-  },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing[3],
-    height: 50,
-    paddingLeft: spacing[4],
-    paddingRight: spacing[2],
-    borderRadius: radius.md,
-    backgroundColor: darkColors.surface,
-  },
-  searchInput: {
-    ...typography.bodyMedium,
-    flex: 1,
-    height: '100%',
-    padding: 0,
-    color: darkColors.textPrimary,
   },
   listContent: { flexGrow: 1 },
 });

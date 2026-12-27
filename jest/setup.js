@@ -20,6 +20,8 @@ jest.mock('react-native-fs', () => ({
   DocumentDirectoryPath: '/data',
   exists: jest.fn(async () => false),
   unlink: jest.fn(async () => {}),
+  mkdir: jest.fn(async () => {}),
+  copyFile: jest.fn(async () => {}),
 }));
 jest.mock('react-native-biometrics', () => ({
   __esModule: true,

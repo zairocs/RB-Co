@@ -9,7 +9,7 @@ import {
   CameraOptions,
   ImageLibraryOptions,
 } from 'react-native-image-picker';
-import { copyImageToPrivateStorage } from '../utils/fileStorage';
+import { copyImageToPrivateStorage, deletePrivateFile } from '../utils/fileStorage';
 import { usePermissions } from './usePermissions';
 import { useAuthStore } from '../store/useAuthStore';
 
@@ -26,13 +26,17 @@ export type ImagePickerSource = 'camera' | 'gallery';
 
 interface UseImagePickerOptions {
   subDir: string;
-  onSuccess: (privatePath: string) => void;
+  /** Lets the gallery return several photos. The camera always returns one. */
+  multiple?: boolean;
+  /** Always at least one path, in the order the photos were picked. */
+  onSuccess: (privatePaths: string[]) => void;
   onError?: (message: string) => void;
   onCancel?: () => void;
 }
 
 export function useImagePicker({
   subDir,
+  multiple = false,
   onSuccess,
   onError,
   onCancel,
@@ -53,16 +57,24 @@ export function useImagePicker({
         onError?.(response.errorMessage ?? 'Image picker error');
         return;
       }
-      const asset = response.assets?.[0];
-      if (!asset?.uri) {
+      const uris = (response.assets ?? []).flatMap(asset => asset.uri ?? []);
+      if (uris.length === 0) {
         onError?.('No image selected');
         return;
       }
 
+      const copied: string[] = [];
       try {
-        const privatePath = await copyImageToPrivateStorage(asset.uri, subDir);
-        onSuccess(privatePath);
+        const batch = Date.now();
+        for (const [i, uri] of uris.entries()) {
+          // Numbered, because photos copied in the same millisecond would overwrite each other
+          copied.push(
+            await copyImageToPrivateStorage(uri, subDir, `img_${batch}_${i}.jpg`),
+          );
+        }
+        onSuccess(copied);
       } catch (err: any) {
+        await Promise.all(copied.map(deletePrivateFile));
         onError?.(err?.message ?? 'Failed to save image');
       }
     },
@@ -95,11 +107,15 @@ export function useImagePicker({
         setPickingMedia(false);
         return;
       }
-      launchImageLibrary(SHARED_OPTIONS, processResponse);
+      launchImageLibrary(
+        // 0 means no limit
+        { ...SHARED_OPTIONS, selectionLimit: multiple ? 0 : 1 },
+        processResponse,
+      );
     } catch {
       setPickingMedia(false);
     }
-  }, [requestMediaImages, processResponse, setPickingMedia]);
+  }, [multiple, requestMediaImages, processResponse, setPickingMedia]);
 
   return { pickFromCamera, pickFromGallery };
 }

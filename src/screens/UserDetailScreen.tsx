@@ -72,7 +72,7 @@ export function UserDetailScreen() {
 
   const { pickFromGallery } = useImagePicker({
     subDir: 'avatars',
-    onSuccess: async savedPath => {
+    onSuccess: async ([savedPath]) => {
       if (!user) return;
       const previous = user.avatarPath;
       await user.updateDetails({ avatarPath: savedPath });
